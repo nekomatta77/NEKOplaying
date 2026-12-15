@@ -24,6 +24,7 @@ import {
 import type { GameComponentProps } from '../../types/platform';
 import { Avatar } from '../../components/Avatars';
 import { ArcadeButton } from '../../components/ui/ArcadeButton';
+import { FullscreenControl } from '../../components/ui/FullscreenControl';
 import { getServerNow } from '../../lib/firebase';
 import { getSortedPlayers } from '../../services/roomService';
 import {
@@ -283,7 +284,6 @@ export function BlockBlastGame({
   const victoryPlayedSeedRef = useRef<number | null>(null);
   const lastCountdownTickRef = useRef<number | null>(null);
 
-  // Инициализация или полное восстановление прогресса после F5 / перезахода
   useEffect(() => {
     if (!gameState) return;
     if (activeSeedRef.current === gameState.seed) return;
@@ -333,7 +333,6 @@ export function BlockBlastGame({
       setComboFuse(best.comboFuse ?? 0);
       setMyStatus(best.status === 'eliminated' ? 'eliminated' : 'playing');
 
-      // Если локальный бэкап свежее, сразу досинхронизируем его в Firebase
       if (local && (!remote || local.score > remote.score)) {
         void syncPlayerSnapshot(room.code, currentUid, best);
       }
@@ -356,7 +355,6 @@ export function BlockBlastGame({
     setFlashWave(null);
   }, [gameState, room.code, currentUid]);
 
-  // Очищаем отложенный таймер финала только при размонтировании или смене матча
   useEffect(() => {
     return () => {
       if (finishTimerRef.current !== null) {
@@ -366,7 +364,6 @@ export function BlockBlastGame({
     };
   }, [gameState?.seed]);
 
-  // Синхронизированный тик часов
   useEffect(() => {
     if (!gameState || gameState.phase === 'finished') return;
     const interval = window.setInterval(() => {
@@ -375,7 +372,6 @@ export function BlockBlastGame({
     return () => window.clearInterval(interval);
   }, [gameState]);
 
-  // Замер клетки поля
   useEffect(() => {
     const updateCellSize = () => {
       const el = boardRef.current;
@@ -401,7 +397,6 @@ export function BlockBlastGame({
     ? Math.max(1, Math.ceil((gameState.countdownEndsAt - nowTick) / 1000))
     : 3;
 
-  // Звуковые тики обратного отсчёта 3-2-1-GO!
   useEffect(() => {
     if (!gameState || gameState.phase === 'finished') return;
     if (visualPhase === 'countdown') {
@@ -419,7 +414,6 @@ export function BlockBlastGame({
     }
   }, [gameState, visualPhase, countdownSeconds]);
 
-  // Фанфары при завершении матча
   useEffect(() => {
     if (
       gameState &&
@@ -433,7 +427,6 @@ export function BlockBlastGame({
     }
   }, [gameState, visualPhase]);
 
-  // Гарантированное завершение матча хостом (не отменяется тиками nowTick)
   useEffect(() => {
     if (!isHost || !gameState || gameState.phase === 'finished') return;
     if (finishInFlightRef.current === gameState.seed) return;
@@ -457,7 +450,6 @@ export function BlockBlastGame({
     const alive = liveSnapshots.filter((p) => p.status !== 'eliminated');
     const allEliminated = liveSnapshots.length > 0 && alive.length === 0;
 
-    // В режиме «До поражения» с 2+ игроками: если остался 1 выживший и он уже строго лидирует по очкам — досрочная победа
     const lastSurvivorWon =
       isSurvival &&
       liveSnapshots.length >= 2 &&
@@ -568,7 +560,6 @@ export function BlockBlastGame({
       setMyStatus(nextStatus);
       setSelectedSlotIndex(null);
 
-      // Мощный звук с учётом размера фигуры и комбо
       if (resolved.isAllClear) {
         playAllClearSound();
       } else if (resolved.linesCount > 0) {
@@ -668,7 +659,6 @@ export function BlockBlastGame({
         updatedAt: getServerNow(),
       };
 
-      // Мгновенный локальный бэкап + синхронизация в Firebase RTDB
       saveLocalBackup(room.code, gameState.seed, currentUid, snapshot);
       void syncPlayerSnapshot(room.code, currentUid, snapshot);
     },
@@ -854,7 +844,7 @@ export function BlockBlastGame({
 
   if (!gameState) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-arcade-glow text-slate-300">
+      <div className="flex min-h-dvh items-center justify-center bg-arcade-glow text-slate-300">
         Загрузка Block Blast...
       </div>
     );
@@ -870,7 +860,7 @@ export function BlockBlastGame({
     !isSurvival && visualPhase === 'playing' && msLeft <= 35_000 && !isTimeLow;
 
   return (
-    <div className="relative flex min-h-screen flex-col bg-arcade-glow pb-10 select-none">
+    <div className="relative flex min-h-dvh flex-col bg-arcade-glow pb-10 select-none">
       <div className="pointer-events-none fixed inset-0 bg-arcade-grid opacity-50" />
 
       {/* Шапка матча */}
@@ -923,6 +913,8 @@ export function BlockBlastGame({
         )}
 
         <div className="flex items-center gap-2">
+          <FullscreenControl />
+
           <button
             type="button"
             onClick={handleToggleMute}
@@ -1056,7 +1048,6 @@ export function BlockBlastGame({
       ) : (
         /* ИГРОВАЯ АРЕНА + СОПЕРНИКИ */
         <main className="relative z-10 mx-auto mt-4 grid w-full max-w-6xl flex-1 grid-cols-1 gap-6 px-4 sm:px-6 lg:grid-cols-12">
-          {/* Левая/центральная зона */}
           <section className="lg:col-span-7 xl:col-span-7 flex flex-col items-center">
             {/* Панель счёта и комбо */}
             <div className="mb-3 flex w-full max-w-105 items-center justify-between gap-3 rounded-2xl border border-white/10 bg-[#131824]/95 px-4 py-3 shadow-xl">

@@ -12,6 +12,7 @@ import {
 import type { PlayerProfile, RoomData } from '../types/platform';
 import { Avatar } from '../components/Avatars';
 import { ArcadeButton } from '../components/ui/ArcadeButton';
+import { FullscreenControl } from '../components/ui/FullscreenControl';
 import { CreateRoomModal } from '../components/modals/CreateRoomModal';
 import { EditProfileModal } from '../components/modals/EditProfileModal';
 import { getGameById, getGameModeLabel } from '../games/registry';
@@ -89,12 +90,12 @@ export function LobbyScreen({
   };
 
   return (
-    <div className="relative min-h-screen bg-arcade-glow pb-12">
+    <div className="relative min-h-dvh bg-arcade-glow pb-12">
       <div className="pointer-events-none fixed inset-0 bg-arcade-grid opacity-55" />
 
       <div className="relative z-10 mx-auto max-w-4xl px-4 sm:px-6 pt-5">
         {/* Верхняя панель */}
-        <header className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-white/10 bg-[#131824]/90 px-5 py-3.5 shadow-xl backdrop-blur-xl">
+        <header className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-white/10 bg-[#131824]/90 px-4 sm:px-5 py-3.5 shadow-xl backdrop-blur-xl">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-linear-to-br from-violet-600 to-cyan-500 shadow-lg shadow-violet-600/30">
               <Gamepad2 className="h-5 w-5 text-white" />
@@ -107,8 +108,8 @@ export function LobbyScreen({
             </span>
           </div>
 
-          <div className="flex items-center gap-3">
-            <div className="inline-flex items-center gap-2 rounded-2xl border border-emerald-500/25 bg-emerald-500/10 px-3.5 py-2 text-xs font-bold text-emerald-300">
+          <div className="flex items-center gap-2.5">
+            <div className="inline-flex items-center gap-2 rounded-2xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 text-xs font-bold text-emerald-300">
               <span className="relative flex h-2.5 w-2.5">
                 <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
                 <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-400" />
@@ -116,14 +117,16 @@ export function LobbyScreen({
               <span>Онлайн: {onlineCount}</span>
             </div>
 
+            <FullscreenControl />
+
             <button
               type="button"
               onClick={() => setIsEditProfileOpen(true)}
-              className="group flex items-center gap-2.5 rounded-2xl border border-white/10 bg-[#0B0E14]/80 py-1.5 pl-1.5 pr-3.5 transition hover:border-violet-500/40 hover:bg-[#192033] cursor-pointer"
+              className="group flex items-center gap-2 rounded-2xl border border-white/10 bg-[#0B0E14]/80 py-1.5 pl-1.5 pr-3 transition hover:border-violet-500/40 hover:bg-[#192033] cursor-pointer"
               title="Редактировать профиль"
             >
               <Avatar avatarId={profile.avatar} size="sm" />
-              <span className="max-w-30 truncate text-sm font-bold text-white">
+              <span className="max-w-24 sm:max-w-30 truncate text-sm font-bold text-white">
                 {profile.name}
               </span>
               <Pencil className="h-3.5 w-3.5 text-slate-400 transition group-hover:text-violet-300" />
