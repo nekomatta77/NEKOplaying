@@ -1,6 +1,14 @@
 import type { ComponentType } from 'react';
-import { Pencil, ShieldAlert, Zap, type LucideIcon } from 'lucide-react';
+import {
+  LayoutGrid,
+  Pencil,
+  ShieldAlert,
+  Zap,
+  type LucideIcon,
+} from 'lucide-react';
 import type { GameComponentProps, RoomPlayer } from '../types/platform';
+import { BlockBlastGame } from './block-blast/BlockBlastGame';
+import { createInitialBlockBlastState } from './block-blast/sync';
 import { ReactionDuelGame } from './reaction-duel/ReactionDuelGame';
 import { createInitialReactionState } from './reaction-duel/sync';
 
@@ -24,6 +32,23 @@ export interface GameModule {
 }
 
 export const GAMES_REGISTRY: GameModule[] = [
+  {
+    id: 'block-blast',
+    title: 'Block Blast',
+    subtitle: 'Соревновательная головоломка 8×8',
+    description:
+      'Устанавливай фигуры, выбивай серии комбо и обгоняй соперников на одинаковом потоке блоков.',
+    minPlayers: 2,
+    maxPlayers: 8,
+    durationLabel: '3 мин',
+    tags: ['Головоломка', 'Комбо'],
+    status: 'available',
+    gradientFrom: '#F59E0B',
+    gradientTo: '#EC4899',
+    icon: LayoutGrid,
+    createInitialState: createInitialBlockBlastState,
+    component: BlockBlastGame,
+  },
   {
     id: 'reaction-duel',
     title: 'Реакция: Дуэль',
