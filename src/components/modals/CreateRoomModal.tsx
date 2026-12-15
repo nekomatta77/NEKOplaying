@@ -11,6 +11,7 @@ interface CreateRoomModalProps {
   onClose: () => void;
   onSubmit: (payload: {
     gameId: string;
+    gameMode?: string;
     name: string;
     isPublic: boolean;
     maxPlayers: number;
@@ -29,6 +30,9 @@ export function CreateRoomModal({
     GAMES_REGISTRY.find((g) => g.status === 'available') ?? GAMES_REGISTRY[0];
 
   const [selectedGameId, setSelectedGameId] = useState(defaultGame.id);
+  const [selectedMode, setSelectedMode] = useState<string | undefined>(
+    defaultGame.defaultMode
+  );
   const [roomName, setRoomName] = useState('');
   const [isPublic, setIsPublic] = useState(true);
   const [maxPlayers, setMaxPlayers] = useState(defaultGame.maxPlayers);
@@ -39,11 +43,18 @@ export function CreateRoomModal({
   useEffect(() => {
     if (isOpen) {
       setSelectedGameId(defaultGame.id);
+      setSelectedMode(defaultGame.defaultMode);
       setRoomName(`Комната ${defaultHostName}`);
       setIsPublic(true);
       setMaxPlayers(defaultGame.maxPlayers);
     }
-  }, [isOpen, defaultGame.id, defaultGame.maxPlayers, defaultHostName]);
+  }, [
+    isOpen,
+    defaultGame.id,
+    defaultGame.defaultMode,
+    defaultGame.maxPlayers,
+    defaultHostName,
+  ]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -60,6 +71,7 @@ export function CreateRoomModal({
     const target = GAMES_REGISTRY.find((g) => g.id === gameId);
     if (!target || target.status !== 'available') return;
     setSelectedGameId(target.id);
+    setSelectedMode(target.defaultMode);
     setMaxPlayers(target.maxPlayers);
   };
 
@@ -68,6 +80,7 @@ export function CreateRoomModal({
     if (isSubmitting || selectedGame.status !== 'available') return;
     void onSubmit({
       gameId: selectedGame.id,
+      gameMode: selectedGame.modes ? selectedMode ?? selectedGame.defaultMode : undefined,
       name: roomName.trim() || `Комната ${defaultHostName}`,
       isPublic,
       maxPlayers,
@@ -92,7 +105,7 @@ export function CreateRoomModal({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, y: 12 }}
             transition={{ duration: 0.16 }}
-            className="relative z-10 w-full max-w-md rounded-3xl border border-white/10 bg-[#131824] p-6 shadow-2xl"
+            className="relative z-10 max-h-[92vh] w-full max-w-md overflow-y-auto rounded-3xl border border-white/10 bg-[#131824] p-6 shadow-2xl"
           >
             <div className="mb-5 flex items-center justify-between">
               <h2 className="text-xl font-extrabold text-white">Создать игру</h2>
@@ -162,6 +175,35 @@ export function CreateRoomModal({
                   })}
                 </div>
               </div>
+
+              {/* Режим игры (если у игры несколько режимов) */}
+              {selectedGame.modes && selectedGame.modes.length > 0 && (
+                <div>
+                  <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    Режим
+                  </label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {selectedGame.modes.map((mode) => {
+                      const active =
+                        (selectedMode ?? selectedGame.defaultMode) === mode.id;
+                      return (
+                        <button
+                          key={mode.id}
+                          type="button"
+                          onClick={() => setSelectedMode(mode.id)}
+                          className={`rounded-xl border px-2.5 py-2.5 text-center text-xs font-bold transition cursor-pointer ${
+                            active
+                              ? 'border-amber-400/70 bg-amber-400/15 text-amber-200'
+                              : 'border-white/10 bg-[#0B0E14]/70 text-slate-400 hover:border-white/20 hover:text-slate-200'
+                          }`}
+                        >
+                          {mode.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {/* Название комнаты */}
               <div>

@@ -109,9 +109,7 @@ interface RawShapeDef {
   cells: readonly (readonly [number, number])[];
 }
 
-// Набор классических фигур Block Blast с весами выпадения
 const SHAPE_DEFS: readonly RawShapeDef[] = [
-  // Единичный и короткие линии
   { id: 'dot-1', weight: 4, cells: [[0, 0]] },
   { id: 'line-2h', weight: 8, cells: [[0, 0], [0, 1]] },
   { id: 'line-2v', weight: 8, cells: [[0, 0], [1, 0]] },
@@ -122,7 +120,6 @@ const SHAPE_DEFS: readonly RawShapeDef[] = [
   { id: 'line-5h', weight: 4, cells: [[0, 0], [0, 1], [0, 2], [0, 3], [0, 4]] },
   { id: 'line-5v', weight: 4, cells: [[0, 0], [1, 0], [2, 0], [3, 0], [4, 0]] },
 
-  // Квадраты и прямоугольники
   { id: 'sq-2', weight: 11, cells: [[0, 0], [0, 1], [1, 0], [1, 1]] },
   { id: 'rect-2x3', weight: 5, cells: [[0, 0], [0, 1], [0, 2], [1, 0], [1, 1], [1, 2]] },
   { id: 'rect-3x2', weight: 5, cells: [[0, 0], [0, 1], [1, 0], [1, 1], [2, 0], [2, 1]] },
@@ -136,19 +133,16 @@ const SHAPE_DEFS: readonly RawShapeDef[] = [
     ],
   },
 
-  // Малые уголки (3 клетки)
   { id: 'corner-tl', weight: 7, cells: [[0, 0], [0, 1], [1, 0]] },
   { id: 'corner-tr', weight: 7, cells: [[0, 0], [0, 1], [1, 1]] },
   { id: 'corner-bl', weight: 7, cells: [[0, 0], [1, 0], [1, 1]] },
   { id: 'corner-br', weight: 7, cells: [[0, 1], [1, 0], [1, 1]] },
 
-  // Большие уголки 3x3 (5 клеток)
   { id: 'big-l-1', weight: 4, cells: [[0, 0], [1, 0], [2, 0], [2, 1], [2, 2]] },
   { id: 'big-l-2', weight: 4, cells: [[0, 0], [0, 1], [0, 2], [1, 0], [2, 0]] },
   { id: 'big-l-3', weight: 4, cells: [[0, 0], [0, 1], [0, 2], [1, 2], [2, 2]] },
   { id: 'big-l-4', weight: 4, cells: [[0, 2], [1, 2], [2, 0], [2, 1], [2, 2]] },
 
-  // Классические тетромино L, T, Z
   { id: 'l4-1', weight: 6, cells: [[0, 0], [1, 0], [2, 0], [2, 1]] },
   { id: 'l4-2', weight: 6, cells: [[0, 1], [1, 1], [2, 0], [2, 1]] },
   { id: 'l4-3', weight: 6, cells: [[0, 0], [0, 1], [0, 2], [1, 0]] },
@@ -162,7 +156,6 @@ const SHAPE_DEFS: readonly RawShapeDef[] = [
   { id: 's4-1', weight: 4, cells: [[0, 0], [1, 0], [1, 1], [2, 1]] },
   { id: 's4-2', weight: 4, cells: [[0, 1], [1, 0], [1, 1], [2, 0]] },
 
-  // Диагональные мини-фигуры (как в оригинальном Block Blast)
   { id: 'diag-2a', weight: 3, cells: [[0, 0], [1, 1]] },
   { id: 'diag-2b', weight: 3, cells: [[0, 1], [1, 0]] },
 ];
@@ -196,10 +189,6 @@ function buildPieceShape(def: RawShapeDef, color: BlockColorId): PieceShape {
   };
 }
 
-/**
- * Генерирует детерминированный лоток из 3 фигур для заданного номера волны.
- * Все игроки с одним seed получают одинаковые фигуры в одинаковом порядке.
- */
 export function generateTrayForIndex(
   seed: number,
   trayIndex: number
@@ -222,7 +211,6 @@ export function generateTrayForIndex(
       }
     }
 
-    // Стараемся подбирать 3 разных ярких цвета в одном лотке
     let color = COLOR_KEYS[Math.floor(rng() * COLOR_KEYS.length)];
     for (let retry = 0; retry < 5 && usedColors.has(color); retry += 1) {
       color = COLOR_KEYS[Math.floor(rng() * COLOR_KEYS.length)];
@@ -236,6 +224,28 @@ export function generateTrayForIndex(
   }
 
   return result;
+}
+
+export function encodeUsedSlots(tray: (TraySlot | null)[]): string {
+  return tray.map((slot) => (slot === null ? '1' : '0')).join('');
+}
+
+export function restoreTrayFromState(
+  seed: number,
+  trayIndex: number,
+  usedSlots?: string
+): (TraySlot | null)[] {
+  const fullTray = generateTrayForIndex(seed, trayIndex);
+  if (!usedSlots || usedSlots.length !== 3) {
+    return fullTray;
+  }
+  const restored = fullTray.map((slot, idx) =>
+    usedSlots[idx] === '1' ? null : slot
+  );
+  if (restored.every((slot) => slot === null)) {
+    return generateTrayForIndex(seed, trayIndex + 1);
+  }
+  return restored;
 }
 
 export function createEmptyBoard(): BoardGrid {
@@ -315,9 +325,6 @@ export function hasAnyValidMove(
   return false;
 }
 
-/**
- * Предварительно вычисляет строки и столбцы, которые схлопнутся при сбросе фигуры сюда.
- */
 export function getPreviewClears(
   board: BoardGrid,
   piece: PieceShape,
@@ -460,12 +467,10 @@ export function placePieceAndResolve(
     nextBoard[cell.row][cell.col] = null;
   }
 
-  // Проверка на полную очистку поля (All Clear)
   const isAllClear =
     linesCount > 0 &&
     nextBoard.every((row) => row.every((cell) => cell === null));
 
-  // Подсчёт комбо (окно в 3 хода как в оригинальном Block Blast)
   let nextCombo = currentCombo;
   let nextComboFuse = currentComboFuse;
 
@@ -479,11 +484,17 @@ export function placePieceAndResolve(
     }
   }
 
-  // Формула очков в духе Block Blast: клетки + мульти-линии + комбо + All Clear
   const placementPoints = piece.cells.length;
   let clearPoints = 0;
   if (linesCount > 0) {
-    const multiMultiplier = linesCount === 1 ? 1 : linesCount === 2 ? 2.5 : linesCount === 3 ? 4.5 : linesCount * 2;
+    const multiMultiplier =
+      linesCount === 1
+        ? 1
+        : linesCount === 2
+          ? 2.5
+          : linesCount === 3
+            ? 4.5
+            : linesCount * 2;
     const baseClear = Math.round(linesCount * 10 * multiMultiplier);
     const comboBonus = nextCombo > 1 ? (nextCombo - 1) * 15 * linesCount : 0;
     clearPoints = baseClear + comboBonus + (isAllClear ? 300 : 0);

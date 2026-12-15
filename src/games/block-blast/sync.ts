@@ -4,10 +4,23 @@ import type { RoomPlayer } from '../../types/platform';
 import { createEmptyBoard, encodeBoard } from './engine';
 import {
   COUNTDOWN_MS,
-  MATCH_DURATION_SEC,
+  type BlockBlastMode,
   type BlockBlastState,
   type PlayerBoardSnapshot,
 } from './types';
+
+function resolveMode(rawMode?: string): BlockBlastMode {
+  if (rawMode === 'timer-120' || rawMode === 'survival' || rawMode === 'timer-180') {
+    return rawMode;
+  }
+  return 'timer-180';
+}
+
+function getDurationForMode(mode: BlockBlastMode): number | null {
+  if (mode === 'survival') return null;
+  if (mode === 'timer-120') return 120;
+  return 180;
+}
 
 export function isBlockBlastState(value: unknown): value is BlockBlastState {
   if (!value || typeof value !== 'object') return false;
@@ -15,17 +28,20 @@ export function isBlockBlastState(value: unknown): value is BlockBlastState {
   return (
     typeof candidate.phase === 'string' &&
     typeof candidate.seed === 'number' &&
-    typeof candidate.endsAt === 'number'
+    typeof candidate.startedAt === 'number'
   );
 }
 
 export function createInitialBlockBlastState(
-  players: RoomPlayer[]
+  players: RoomPlayer[],
+  rawMode?: string
 ): Record<string, unknown> {
+  const mode = resolveMode(rawMode);
+  const durationSec = getDurationForMode(mode);
   const now = getServerNow();
   const countdownEndsAt = now + COUNTDOWN_MS;
   const startedAt = countdownEndsAt;
-  const endsAt = startedAt + MATCH_DURATION_SEC * 1000;
+  const endsAt = durationSec !== null ? startedAt + durationSec * 1000 : null;
   const seed = Math.floor(Math.random() * 2_000_000_000) + 1;
   const emptyCompact = encodeBoard(createEmptyBoard());
 
@@ -37,6 +53,9 @@ export function createInitialBlockBlastState(
       linesCleared: 0,
       combo: 0,
       maxCombo: 0,
+      comboFuse: 0,
+      trayIndex: 0,
+      usedSlots: '000',
       status: 'playing',
       boardCompact: emptyCompact,
       updatedAt: now,
@@ -45,11 +64,12 @@ export function createInitialBlockBlastState(
 
   const state: BlockBlastState = {
     phase: 'countdown',
+    mode,
     seed,
     countdownEndsAt,
     startedAt,
     endsAt,
-    durationSec: MATCH_DURATION_SEC,
+    durationSec,
     players: playersMap,
   };
 
@@ -72,8 +92,9 @@ export async function finishBlockBlastGame(roomCode: string): Promise<void> {
 
 export async function restartBlockBlastGame(
   roomCode: string,
-  players: RoomPlayer[]
+  players: RoomPlayer[],
+  mode?: BlockBlastMode
 ): Promise<void> {
-  const nextState = createInitialBlockBlastState(players);
+  const nextState = createInitialBlockBlastState(players, mode);
   await set(ref(db, `rooms/${roomCode}/gameState`), nextState);
 }

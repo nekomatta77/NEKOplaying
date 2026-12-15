@@ -26,6 +26,7 @@ import {
   togglePlayerReady,
   toggleRoomPrivacy,
   updatePlayerProfileInRoom,
+  updateRoomGameMode,
 } from './services/roomService';
 
 const PROFILE_STORAGE_KEY = 'nekoplaying_profile';
@@ -101,7 +102,6 @@ function PlatformApp() {
   const sessionRestoredRef = useRef(false);
   const prevHostUidRef = useRef<string | null>(null);
 
-  // 1. Тихая анонимная авторизация в Firebase
   const initAuth = useCallback(async () => {
     setIsInitializing(true);
     setAuthError(null);
@@ -122,7 +122,6 @@ function PlatformApp() {
     void initAuth();
   }, [initAuth]);
 
-  // 2. Глобальный онлайн и список открытых комнат
   useEffect(() => {
     if (!uid) return;
     const stopPresence = trackPresence(uid);
@@ -136,7 +135,6 @@ function PlatformApp() {
     };
   }, [uid]);
 
-  // 3. Автоматический вход по ссылке ?room=XXXX или восстановление комнаты после F5
   useEffect(() => {
     if (!uid || !profile || sessionRestoredRef.current) return;
     sessionRestoredRef.current = true;
@@ -166,7 +164,6 @@ function PlatformApp() {
     void restore();
   }, [uid, profile, inviteRoomCode, showToast]);
 
-  // 4. Подписка на текущую комнату
   useEffect(() => {
     if (!uid || !activeRoomCode) {
       setActiveRoom(null);
@@ -183,7 +180,6 @@ function PlatformApp() {
         return;
       }
 
-      // Уведомляем, если права хоста перешли к текущему игроку
       if (
         prevHostUidRef.current &&
         prevHostUidRef.current !== roomData.hostUid &&
@@ -200,7 +196,6 @@ function PlatformApp() {
     };
   }, [uid, activeRoomCode, showToast]);
 
-  // 5. Регистрация onDisconnect() на узле игрока в активной комнате
   const currentPlayerInRoom = uid ? activeRoom?.players?.[uid] : undefined;
 
   useEffect(() => {
@@ -208,7 +203,6 @@ function PlatformApp() {
     return bindRoomPresence(activeRoomCode, currentPlayerInRoom);
   }, [activeRoomCode, currentPlayerInRoom]);
 
-  // Обработчики действий пользователя
   const handleAuthComplete = async (nextProfile: PlayerProfile) => {
     saveProfile(nextProfile);
     setProfile(nextProfile);
@@ -248,6 +242,7 @@ function PlatformApp() {
 
   const handleCreateRoom = async (payload: {
     gameId: string;
+    gameMode?: string;
     name: string;
     isPublic: boolean;
     maxPlayers: number;
@@ -313,6 +308,11 @@ function PlatformApp() {
     );
   };
 
+  const handleChangeGameMode = async (mode: string) => {
+    if (!activeRoom) return;
+    await updateRoomGameMode(activeRoom.code, mode);
+  };
+
   const handleStartGame = async () => {
     if (!activeRoom) return;
     const game = getGameById(activeRoom.gameId);
@@ -321,7 +321,10 @@ function PlatformApp() {
       return;
     }
     const players = getSortedPlayers(activeRoom);
-    const initialState = game.createInitialState(players);
+    const initialState = game.createInitialState(
+      players,
+      activeRoom.gameMode ?? game.defaultMode
+    );
     await startGame(activeRoom.code, initialState);
   };
 
@@ -330,7 +333,6 @@ function PlatformApp() {
     await returnRoomToLobby(activeRoom.code);
   };
 
-  // Экран загрузки подключения к Firebase
   if (isInitializing) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-arcade-glow px-4">
@@ -345,7 +347,6 @@ function PlatformApp() {
     );
   }
 
-  // Экран ошибки Firebase
   if (authError || !uid) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-arcade-glow px-4">
@@ -369,7 +370,6 @@ function PlatformApp() {
     );
   }
 
-  // Экран входа (только логин + аватар)
   if (!profile) {
     return (
       <AuthScreen
@@ -379,7 +379,6 @@ function PlatformApp() {
     );
   }
 
-  // Активная игра внутри комнаты
   if (activeRoom && activeRoom.status === 'playing') {
     const gameMeta = getGameById(activeRoom.gameId);
     const GameComponent = gameMeta?.component;
@@ -397,7 +396,6 @@ function PlatformApp() {
     }
   }
 
-  // Комната ожидания
   if (activeRoom) {
     return (
       <RoomLobbyScreen
@@ -406,13 +404,13 @@ function PlatformApp() {
         isHost={activeRoom.hostUid === uid}
         onToggleReady={handleToggleReady}
         onTogglePrivacy={handleTogglePrivacy}
+        onChangeGameMode={handleChangeGameMode}
         onStartGame={handleStartGame}
         onLeaveRoom={handleLeaveRoom}
       />
     );
   }
 
-  // Главное лобби
   return (
     <LobbyScreen
       profile={profile}

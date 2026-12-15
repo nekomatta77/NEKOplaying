@@ -23,6 +23,7 @@ export interface TraySlot {
   piece: PieceShape;
 }
 
+export type BlockBlastMode = 'timer-180' | 'timer-120' | 'survival';
 export type BlockBlastPhase = 'countdown' | 'playing' | 'finished';
 export type PlayerMatchStatus = 'playing' | 'eliminated';
 
@@ -32,6 +33,9 @@ export interface PlayerBoardSnapshot {
   linesCleared: number;
   combo: number;
   maxCombo: number;
+  comboFuse: number;
+  trayIndex: number;
+  usedSlots: string;
   status: PlayerMatchStatus;
   boardCompact: string;
   updatedAt: number;
@@ -39,15 +43,15 @@ export interface PlayerBoardSnapshot {
 
 export interface BlockBlastState {
   phase: BlockBlastPhase;
+  mode: BlockBlastMode;
   seed: number;
   countdownEndsAt: number;
   startedAt: number;
-  endsAt: number;
-  durationSec: number;
+  endsAt: number | null;
+  durationSec: number | null;
   players?: Record<string, PlayerBoardSnapshot>;
 }
 
 export const BOARD_SIZE = 8;
-export const MATCH_DURATION_SEC = 180;
 export const COUNTDOWN_MS = 3000;
 export const COMBO_WINDOW_MOVES = 3;

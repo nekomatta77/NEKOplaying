@@ -11,6 +11,7 @@ import {
   Clock,
   Crown,
   Flame,
+  Infinity as InfinityIcon,
   LayoutGrid,
   LogOut,
   RotateCcw,
@@ -32,15 +33,18 @@ import {
   createEmptyBoard,
   decodeBoard,
   encodeBoard,
+  encodeUsedSlots,
   generateTrayForIndex,
   getPreviewClears,
   hasAnyValidMove,
   placePieceAndResolve,
+  restoreTrayFromState,
 } from './engine';
 import {
   isBlockBlastMuted,
   playAllClearSound,
   playClearSound,
+  playCountdownTick,
   playEliminatedSound,
   playInvalidSound,
   playPickupSound,
@@ -57,9 +61,11 @@ import {
 import {
   BOARD_SIZE,
   COMBO_WINDOW_MOVES,
+  type BlockBlastMode,
   type BlockColorId,
   type BoardGrid,
   type PieceShape,
+  type PlayerBoardSnapshot,
   type PlayerMatchStatus,
   type TraySlot,
 } from './types';
@@ -101,11 +107,85 @@ interface FlashWave {
 
 const TOUCH_DRAG_OFFSET_Y = 76;
 
-function formatMatchTimer(msLeft: number): string {
-  const totalSec = Math.max(0, Math.ceil(msLeft / 1000));
+function getLocalBackupKey(roomCode: string, seed: number, uid: string): string {
+  return `nekoplaying_bb_${roomCode}_${seed}_${uid}`;
+}
+
+function loadLocalBackup(
+  roomCode: string,
+  seed: number,
+  uid: string
+): PlayerBoardSnapshot | null {
+  try {
+    const raw = localStorage.getItem(getLocalBackupKey(roomCode, seed, uid));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PlayerBoardSnapshot>;
+    if (typeof parsed.score !== 'number' || typeof parsed.boardCompact !== 'string') {
+      return null;
+    }
+    return {
+      uid,
+      score: parsed.score,
+      linesCleared: parsed.linesCleared ?? 0,
+      combo: parsed.combo ?? 0,
+      maxCombo: parsed.maxCombo ?? 0,
+      comboFuse: parsed.comboFuse ?? 0,
+      trayIndex: parsed.trayIndex ?? 0,
+      usedSlots: parsed.usedSlots ?? '000',
+      status: parsed.status === 'eliminated' ? 'eliminated' : 'playing',
+      boardCompact: parsed.boardCompact,
+      updatedAt: parsed.updatedAt ?? 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveLocalBackup(
+  roomCode: string,
+  seed: number,
+  uid: string,
+  snapshot: PlayerBoardSnapshot
+): void {
+  try {
+    localStorage.setItem(
+      getLocalBackupKey(roomCode, seed, uid),
+      JSON.stringify(snapshot)
+    );
+  } catch {
+    // Игнорируем ограничения storage
+  }
+}
+
+function cleanupOldRoomBackups(roomCode: string, activeSeed: number): void {
+  try {
+    const prefix = `nekoplaying_bb_${roomCode}_`;
+    const activePrefix = `nekoplaying_bb_${roomCode}_${activeSeed}_`;
+    for (let i = localStorage.length - 1; i >= 0; i -= 1) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith(prefix) && !key.startsWith(activePrefix)) {
+        localStorage.removeItem(key);
+      }
+    }
+  } catch {
+    // Игнорируем
+  }
+}
+
+function formatTimerClock(msValue: number, roundUp: boolean): string {
+  const totalSec = Math.max(
+    0,
+    roundUp ? Math.ceil(msValue / 1000) : Math.floor(msValue / 1000)
+  );
   const min = Math.floor(totalSec / 60);
   const sec = totalSec % 60;
   return `${min}:${sec < 10 ? '0' : ''}${sec}`;
+}
+
+function getModeBadgeText(mode: BlockBlastMode): string {
+  if (mode === 'survival') return 'До поражения';
+  if (mode === 'timer-120') return 'Блиц 2 мин';
+  return 'Таймер 3 мин';
 }
 
 function GlossyBlock({
@@ -122,7 +202,7 @@ function GlossyBlock({
   const theme = BLOCK_COLORS[color];
   return (
     <div
-      className={`${sizeClass} relative rounded-[6px] sm:rounded-[8px] transition-transform duration-100 ${
+      className={`${sizeClass} relative rounded-md sm:rounded-lg transition-transform duration-100 ${
         preview ? 'opacity-45' : 'opacity-100'
       }`}
       style={{
@@ -138,9 +218,7 @@ function GlossyBlock({
             : `0 4px 10px -2px rgba(0,0,0,0.45), 0 0 10px -2px ${theme.glow}`,
       }}
     >
-      <div
-        className="pointer-events-none absolute inset-x-1 top-1 h-[26%] rounded-[3px] bg-white/30"
-      />
+      <div className="pointer-events-none absolute inset-x-1 top-1 h-[26%] rounded-xs bg-white/30" />
     </div>
   );
 }
@@ -148,7 +226,7 @@ function GlossyBlock({
 function MiniBoardPreview({ compact }: { compact?: string }) {
   const grid = useMemo(() => decodeBoard(compact), [compact]);
   return (
-    <div className="grid grid-cols-8 gap-[1.5px] rounded-lg border border-white/10 bg-[#070A10] p-1 w-14 h-14 shrink-0">
+    <div className="grid grid-cols-8 gap-px rounded-lg border border-white/10 bg-[#070A10] p-1 w-14 h-14 shrink-0">
       {grid.map((row, r) =>
         row.map((cell, c) => (
           <div
@@ -173,17 +251,16 @@ export function BlockBlastGame({
 }: GameComponentProps) {
   const players = useMemo(() => getSortedPlayers(room), [room]);
   const gameState = isBlockBlastState(room.gameState) ? room.gameState : null;
+  const gameMode: BlockBlastMode = gameState?.mode ?? 'timer-180';
+  const isSurvival = gameMode === 'survival';
 
   const [nowTick, setNowTick] = useState<number>(() => getServerNow());
   const [muted, setMuted] = useState<boolean>(() => isBlockBlastMuted());
   const [hostActionBusy, setHostActionBusy] = useState(false);
 
-  // Локальное состояние игрока для мгновенного 60 FPS отклика
   const [board, setBoard] = useState<BoardGrid>(() => createEmptyBoard());
   const [trayIndex, setTrayIndex] = useState(0);
-  const [tray, setTray] = useState<(TraySlot | null)[]>(() =>
-    gameState ? generateTrayForIndex(gameState.seed, 0) : [null, null, null]
-  );
+  const [tray, setTray] = useState<(TraySlot | null)[]>([null, null, null]);
   const [score, setScore] = useState(0);
   const [linesCleared, setLinesCleared] = useState(0);
   const [combo, setCombo] = useState(0);
@@ -191,7 +268,6 @@ export function BlockBlastGame({
   const [comboFuse, setComboFuse] = useState(0);
   const [myStatus, setMyStatus] = useState<PlayerMatchStatus>('playing');
 
-  // Интерактивность и визуальная сочность
   const [drag, setDrag] = useState<DragState | null>(null);
   const [selectedSlotIndex, setSelectedSlotIndex] = useState<number | null>(null);
   const [boardCellSize, setBoardCellSize] = useState(44);
@@ -202,34 +278,95 @@ export function BlockBlastGame({
 
   const boardRef = useRef<HTMLDivElement | null>(null);
   const activeSeedRef = useRef<number | null>(null);
-  const finishTriggeredRef = useRef<number | null>(null);
+  const finishInFlightRef = useRef<number | null>(null);
+  const finishTimerRef = useRef<number | null>(null);
   const victoryPlayedSeedRef = useRef<number | null>(null);
+  const lastCountdownTickRef = useRef<number | null>(null);
 
-  // Сброс локального состояния при новом матче (новом seed)
+  // Инициализация или полное восстановление прогресса после F5 / перезахода
   useEffect(() => {
     if (!gameState) return;
     if (activeSeedRef.current === gameState.seed) return;
 
     activeSeedRef.current = gameState.seed;
-    finishTriggeredRef.current = null;
+    finishInFlightRef.current = null;
+    lastCountdownTickRef.current = null;
 
-    setBoard(createEmptyBoard());
-    setTrayIndex(0);
-    setTray(generateTrayForIndex(gameState.seed, 0));
-    setScore(0);
-    setLinesCleared(0);
-    setCombo(0);
-    setMaxCombo(0);
-    setComboFuse(0);
-    setMyStatus('playing');
+    cleanupOldRoomBackups(room.code, gameState.seed);
+
+    const remote = gameState.players?.[currentUid] ?? null;
+    const local = loadLocalBackup(room.code, gameState.seed, currentUid);
+
+    let best: PlayerBoardSnapshot | null = remote;
+    if (local) {
+      if (
+        !remote ||
+        local.score > remote.score ||
+        local.updatedAt > remote.updatedAt
+      ) {
+        best = local;
+      }
+    }
+
+    if (
+      best &&
+      (best.score > 0 ||
+        (best.trayIndex ?? 0) > 0 ||
+        (best.usedSlots && best.usedSlots !== '000') ||
+        best.status === 'eliminated')
+    ) {
+      const restoredBoard = decodeBoard(best.boardCompact);
+      const restoredTrayIndex = best.trayIndex ?? 0;
+      const restoredTray = restoreTrayFromState(
+        gameState.seed,
+        restoredTrayIndex,
+        best.usedSlots
+      );
+
+      setBoard(restoredBoard);
+      setTrayIndex(restoredTrayIndex);
+      setTray(restoredTray);
+      setScore(best.score);
+      setLinesCleared(best.linesCleared ?? 0);
+      setCombo(best.combo ?? 0);
+      setMaxCombo(best.maxCombo ?? 0);
+      setComboFuse(best.comboFuse ?? 0);
+      setMyStatus(best.status === 'eliminated' ? 'eliminated' : 'playing');
+
+      // Если локальный бэкап свежее, сразу досинхронизируем его в Firebase
+      if (local && (!remote || local.score > remote.score)) {
+        void syncPlayerSnapshot(room.code, currentUid, best);
+      }
+    } else {
+      setBoard(createEmptyBoard());
+      setTrayIndex(0);
+      setTray(generateTrayForIndex(gameState.seed, 0));
+      setScore(0);
+      setLinesCleared(0);
+      setCombo(0);
+      setMaxCombo(0);
+      setComboFuse(0);
+      setMyStatus('playing');
+    }
+
     setDrag(null);
     setSelectedSlotIndex(null);
     setParticles([]);
     setBanner(null);
     setFlashWave(null);
-  }, [gameState]);
+  }, [gameState, room.code, currentUid]);
 
-  // Синхронизированный тик таймера
+  // Очищаем отложенный таймер финала только при размонтировании или смене матча
+  useEffect(() => {
+    return () => {
+      if (finishTimerRef.current !== null) {
+        window.clearTimeout(finishTimerRef.current);
+        finishTimerRef.current = null;
+      }
+    };
+  }, [gameState?.seed]);
+
+  // Синхронизированный тик часов
   useEffect(() => {
     if (!gameState || gameState.phase === 'finished') return;
     const interval = window.setInterval(() => {
@@ -238,7 +375,7 @@ export function BlockBlastGame({
     return () => window.clearInterval(interval);
   }, [gameState]);
 
-  // Замер реального размера клетки поля для точного масштабирования перетаскиваемой фигуры
+  // Замер клетки поля
   useEffect(() => {
     const updateCellSize = () => {
       const el = boardRef.current;
@@ -253,7 +390,6 @@ export function BlockBlastGame({
     return () => window.removeEventListener('resize', updateCellSize);
   }, [gameState?.phase]);
 
-  // Вычисленная визуальная фаза матча
   const visualPhase = useMemo(() => {
     if (!gameState) return 'countdown' as const;
     if (gameState.phase === 'finished') return 'finished' as const;
@@ -261,7 +397,29 @@ export function BlockBlastGame({
     return 'playing' as const;
   }, [gameState, nowTick]);
 
-  // Звук победы при завершении матча
+  const countdownSeconds = gameState
+    ? Math.max(1, Math.ceil((gameState.countdownEndsAt - nowTick) / 1000))
+    : 3;
+
+  // Звуковые тики обратного отсчёта 3-2-1-GO!
+  useEffect(() => {
+    if (!gameState || gameState.phase === 'finished') return;
+    if (visualPhase === 'countdown') {
+      if (lastCountdownTickRef.current !== countdownSeconds) {
+        lastCountdownTickRef.current = countdownSeconds;
+        playCountdownTick(false);
+      }
+    } else if (
+      visualPhase === 'playing' &&
+      lastCountdownTickRef.current !== null &&
+      lastCountdownTickRef.current > 0
+    ) {
+      lastCountdownTickRef.current = 0;
+      playCountdownTick(true);
+    }
+  }, [gameState, visualPhase, countdownSeconds]);
+
+  // Фанфары при завершении матча
   useEffect(() => {
     if (
       gameState &&
@@ -275,28 +433,65 @@ export function BlockBlastGame({
     }
   }, [gameState, visualPhase]);
 
-  // Хост завершает матч по таймеру или когда все игроки выбыли
+  // Гарантированное завершение матча хостом (не отменяется тиками nowTick)
   useEffect(() => {
     if (!isHost || !gameState || gameState.phase === 'finished') return;
-    if (finishTriggeredRef.current === gameState.seed) return;
+    if (finishInFlightRef.current === gameState.seed) return;
 
-    const timeExpired = nowTick >= gameState.endsAt;
+    const timeExpired =
+      !isSurvival &&
+      typeof gameState.endsAt === 'number' &&
+      nowTick >= gameState.endsAt;
+
     const remotePlayers = gameState.players ?? {};
-    const allEliminated =
-      players.length > 0 &&
-      players.every((p) => remotePlayers[p.uid]?.status === 'eliminated');
+    const liveSnapshots = players.map((p) => {
+      const remote = remotePlayers[p.uid];
+      const isMe = p.uid === currentUid;
+      return {
+        uid: p.uid,
+        status: isMe ? myStatus : (remote?.status ?? 'playing'),
+        score: isMe ? Math.max(score, remote?.score ?? 0) : (remote?.score ?? 0),
+      };
+    });
 
-    if (timeExpired || allEliminated) {
-      finishTriggeredRef.current = gameState.seed;
-      const delay = allEliminated ? 1100 : 0;
-      const timeout = window.setTimeout(() => {
-        void finishBlockBlastGame(room.code);
-      }, delay);
-      return () => window.clearTimeout(timeout);
+    const alive = liveSnapshots.filter((p) => p.status !== 'eliminated');
+    const allEliminated = liveSnapshots.length > 0 && alive.length === 0;
+
+    // В режиме «До поражения» с 2+ игроками: если остался 1 выживший и он уже строго лидирует по очкам — досрочная победа
+    const lastSurvivorWon =
+      isSurvival &&
+      liveSnapshots.length >= 2 &&
+      alive.length === 1 &&
+      liveSnapshots
+        .filter((p) => p.uid !== alive[0].uid)
+        .every((p) => alive[0].score > p.score);
+
+    if (timeExpired || allEliminated || lastSurvivorWon) {
+      finishInFlightRef.current = gameState.seed;
+      const targetSeed = gameState.seed;
+      const delayMs = timeExpired ? 0 : 850;
+
+      finishTimerRef.current = window.setTimeout(() => {
+        finishTimerRef.current = null;
+        void finishBlockBlastGame(room.code).catch(() => {
+          if (finishInFlightRef.current === targetSeed) {
+            finishInFlightRef.current = null;
+          }
+        });
+      }, delayMs);
     }
-  }, [isHost, gameState, nowTick, players, room.code]);
+  }, [
+    isHost,
+    gameState,
+    isSurvival,
+    nowTick,
+    players,
+    currentUid,
+    myStatus,
+    score,
+    room.code,
+  ]);
 
-  // Расчёт координат сброса на доске из позиции курсора / пальца
   const computeGridAnchor = useCallback(
     (
       pointerX: number,
@@ -311,7 +506,6 @@ export function BlockBlastGame({
       const cellSize = rect.width / BOARD_SIZE;
       const effectiveY = pointerY - (isTouch ? TOUCH_DRAG_OFFSET_Y : 0);
 
-      // Отступ, чтобы курсор держал фигуру за её геометрический центр
       const originX = pointerX - (piece.width * cellSize) / 2;
       const originY = effectiveY - (piece.height * cellSize) / 2;
 
@@ -326,10 +520,13 @@ export function BlockBlastGame({
     [board]
   );
 
-  // Установка фигуры на доску + расчёт очков, эффектов и синхронизация с Firebase
   const commitPlacement = useCallback(
     (slotIndex: number, row: number, col: number) => {
       if (!gameState || visualPhase !== 'playing' || myStatus !== 'playing') return;
+      if (!isSurvival && gameState.endsAt !== null && getServerNow() >= gameState.endsAt) {
+        return;
+      }
+
       const slot = tray[slotIndex];
       if (!slot) return;
       if (!canPlacePiece(board, slot.piece, row, col)) {
@@ -350,7 +547,6 @@ export function BlockBlastGame({
       const nextLines = linesCleared + resolved.linesCount;
       const nextMaxCombo = Math.max(maxCombo, resolved.nextCombo);
 
-      // Обновляем лоток: если все 3 фигуры использованы — берём следующую волну по общему seed
       const updatedTray = tray.map((item, idx) => (idx === slotIndex ? null : item));
       const allUsed = updatedTray.every((item) => item === null);
       const nextTrayIdx = allUsed ? trayIndex + 1 : trayIndex;
@@ -372,13 +568,14 @@ export function BlockBlastGame({
       setMyStatus(nextStatus);
       setSelectedSlotIndex(null);
 
-      // Звуки и визуальная сочность
+      // Мощный звук с учётом размера фигуры и комбо
       if (resolved.isAllClear) {
         playAllClearSound();
       } else if (resolved.linesCount > 0) {
+        playPlaceSound(slot.piece.cells.length);
         playClearSound(resolved.linesCount, resolved.nextCombo);
       } else {
-        playPlaceSound();
+        playPlaceSound(slot.piece.cells.length);
       }
 
       if (!stillHasMoves) {
@@ -457,22 +654,29 @@ export function BlockBlastGame({
         }, 950);
       }
 
-      // Отправляем лёгкий снапшот в Firebase RTDB для живого лидерборда и мини-доски
-      void syncPlayerSnapshot(room.code, currentUid, {
+      const snapshot: PlayerBoardSnapshot = {
         uid: currentUid,
         score: nextScore,
         linesCleared: nextLines,
         combo: resolved.nextCombo,
         maxCombo: nextMaxCombo,
+        comboFuse: resolved.nextComboFuse,
+        trayIndex: nextTrayIdx,
+        usedSlots: encodeUsedSlots(finalTray),
         status: nextStatus,
         boardCompact: encodeBoard(resolved.nextBoard),
         updatedAt: getServerNow(),
-      });
+      };
+
+      // Мгновенный локальный бэкап + синхронизация в Firebase RTDB
+      saveLocalBackup(room.code, gameState.seed, currentUid, snapshot);
+      void syncPlayerSnapshot(room.code, currentUid, snapshot);
     },
     [
       gameState,
       visualPhase,
       myStatus,
+      isSurvival,
       tray,
       board,
       combo,
@@ -486,7 +690,6 @@ export function BlockBlastGame({
     ]
   );
 
-  // Глобальные обработчики перетаскивания (мышь + тач)
   useEffect(() => {
     if (!drag) return;
 
@@ -565,7 +768,6 @@ export function BlockBlastGame({
     });
   };
 
-  // Резервная установка по клику на клетку поля (если выбрана фигура в лотке)
   const handleCellClick = (row: number, col: number) => {
     if (selectedSlotIndex === null || drag) return;
     const slot = tray[selectedSlotIndex];
@@ -591,13 +793,12 @@ export function BlockBlastGame({
     if (hostActionBusy) return;
     setHostActionBusy(true);
     try {
-      await restartBlockBlastGame(room.code, players);
+      await restartBlockBlastGame(room.code, players, gameMode);
     } finally {
       setHostActionBusy(false);
     }
   };
 
-  // Подсветка превью фигуры и строк/столбцов, которые очистятся этим ходом
   const ghostCells = useMemo(() => {
     const map = new Set<string>();
     if (!drag || drag.hoverRow === null || drag.hoverCol === null) return map;
@@ -623,7 +824,6 @@ export function BlockBlastGame({
     };
   }, [drag, board]);
 
-  // Живой отсортированный рейтинг всех игроков комнаты
   const leaderboard = useMemo(() => {
     return players
       .map((player) => {
@@ -660,13 +860,14 @@ export function BlockBlastGame({
     );
   }
 
-  const msLeft = Math.max(0, gameState.endsAt - nowTick);
-  const countdownSeconds = Math.max(
-    1,
-    Math.ceil((gameState.countdownEndsAt - nowTick) / 1000)
-  );
-  const isTimeLow = visualPhase === 'playing' && msLeft <= 15_000;
-  const isTimeWarn = visualPhase === 'playing' && msLeft <= 35_000 && !isTimeLow;
+  const msLeft =
+    !isSurvival && gameState.endsAt !== null
+      ? Math.max(0, gameState.endsAt - nowTick)
+      : 0;
+  const msElapsed = Math.max(0, nowTick - gameState.startedAt);
+  const isTimeLow = !isSurvival && visualPhase === 'playing' && msLeft <= 15_000;
+  const isTimeWarn =
+    !isSurvival && visualPhase === 'playing' && msLeft <= 35_000 && !isTimeLow;
 
   return (
     <div className="relative flex min-h-screen flex-col bg-arcade-glow pb-10 select-none">
@@ -679,29 +880,44 @@ export function BlockBlastGame({
             <LayoutGrid className="h-5 w-5" strokeWidth={2.5} />
           </div>
           <div>
-            <h1 className="text-lg font-black text-white">Block Blast</h1>
+            <div className="flex items-center gap-2">
+              <h1 className="text-lg font-black text-white">Block Blast</h1>
+              <span className="rounded-lg border border-amber-400/30 bg-amber-400/12 px-2 py-0.5 text-[11px] font-bold text-amber-200">
+                {getModeBadgeText(gameMode)}
+              </span>
+            </div>
             <p className="text-xs font-semibold text-slate-400">
               Комната #{room.code}
             </p>
           </div>
         </div>
 
-        {/* Центральный таймер */}
+        {/* Центральный таймер или секундомер для режима «До поражения» */}
         {visualPhase !== 'finished' && (
           <div
             className={`inline-flex items-center gap-2 rounded-2xl border px-4 py-2 font-mono text-lg font-black transition ${
-              isTimeLow
-                ? 'border-rose-500/60 bg-rose-500/15 text-rose-300 animate-pulse'
-                : isTimeWarn
-                  ? 'border-amber-400/50 bg-amber-400/15 text-amber-300'
-                  : 'border-white/10 bg-[#131824]/95 text-white'
+              isSurvival
+                ? 'border-violet-400/35 bg-violet-500/12 text-violet-200'
+                : isTimeLow
+                  ? 'border-rose-500/60 bg-rose-500/15 text-rose-300 animate-pulse'
+                  : isTimeWarn
+                    ? 'border-amber-400/50 bg-amber-400/15 text-amber-300'
+                    : 'border-white/10 bg-[#131824]/95 text-white'
             }`}
           >
-            <Clock className="h-4 w-4" />
+            {isSurvival ? (
+              <InfinityIcon className="h-4 w-4 text-violet-300" />
+            ) : (
+              <Clock className="h-4 w-4" />
+            )}
             <span>
-              {visualPhase === 'countdown'
-                ? formatMatchTimer(gameState.durationSec * 1000)
-                : formatMatchTimer(msLeft)}
+              {isSurvival
+                ? visualPhase === 'countdown'
+                  ? '0:00'
+                  : formatTimerClock(msElapsed, false)
+                : visualPhase === 'countdown'
+                  ? formatTimerClock((gameState.durationSec ?? 180) * 1000, true)
+                  : formatTimerClock(msLeft, true)}
             </span>
           </div>
         )}
@@ -750,7 +966,6 @@ export function BlockBlastGame({
             </div>
             <h2 className="text-3xl font-black text-white">Итоги матча</h2>
 
-            {/* Топ-3 */}
             <div className="mt-6 mb-7 grid grid-cols-1 gap-4 sm:grid-cols-3">
               {leaderboard.slice(0, 3).map((entry, idx) => {
                 const style =
@@ -841,10 +1056,10 @@ export function BlockBlastGame({
       ) : (
         /* ИГРОВАЯ АРЕНА + СОПЕРНИКИ */
         <main className="relative z-10 mx-auto mt-4 grid w-full max-w-6xl flex-1 grid-cols-1 gap-6 px-4 sm:px-6 lg:grid-cols-12">
-          {/* Левая/центральная зона: Счёт + Поле 8x8 + Лоток из 3 фигур */}
+          {/* Левая/центральная зона */}
           <section className="lg:col-span-7 xl:col-span-7 flex flex-col items-center">
             {/* Панель счёта и комбо */}
-            <div className="mb-3 flex w-full max-w-[420px] items-center justify-between gap-3 rounded-2xl border border-white/10 bg-[#131824]/95 px-4 py-3 shadow-xl">
+            <div className="mb-3 flex w-full max-w-105 items-center justify-between gap-3 rounded-2xl border border-white/10 bg-[#131824]/95 px-4 py-3 shadow-xl">
               <div>
                 <span className="block text-[10px] font-bold uppercase tracking-widest text-slate-400">
                   Счёт
@@ -859,7 +1074,6 @@ export function BlockBlastGame({
                 </motion.span>
               </div>
 
-              {/* Индикатор комбо и заряда (3 хода) */}
               <div className="flex flex-col items-end gap-1.5">
                 <div className="flex items-center gap-1.5">
                   <Flame
@@ -878,7 +1092,6 @@ export function BlockBlastGame({
                   </span>
                 </div>
 
-                {/* 3 сегмента окна комбо */}
                 <div className="flex gap-1">
                   {Array.from({ length: COMBO_WINDOW_MOVES }).map((_, idx) => (
                     <span
@@ -903,7 +1116,7 @@ export function BlockBlastGame({
                   : undefined
               }
               transition={{ duration: 0.24 }}
-              className="relative w-full max-w-[420px] aspect-square rounded-3xl border-2 border-white/12 bg-[#0D1322] p-2.5 shadow-[0_24px_70px_-15px_rgba(0,0,0,0.85)]"
+              className="relative w-full max-w-105 aspect-square rounded-3xl border-2 border-white/12 bg-[#0D1322] p-2.5 shadow-[0_24px_70px_-15px_rgba(0,0,0,0.85)]"
             >
               <div
                 ref={boardRef}
@@ -924,7 +1137,7 @@ export function BlockBlastGame({
                       <div
                         key={key}
                         onClick={() => handleCellClick(r, c)}
-                        className={`relative rounded-[7px] sm:rounded-[9px] transition-colors ${
+                        className={`relative rounded-md sm:rounded-lg transition-colors ${
                           willClear
                             ? 'bg-amber-400/20 ring-1 ring-amber-300/60'
                             : 'bg-[#171F34]'
@@ -946,7 +1159,7 @@ export function BlockBlastGame({
                   })
                 )}
 
-                {/* Вспышка при очистке строк/столбцов */}
+                {/* Вспышка при очистке линий */}
                 <AnimatePresence>
                   {flashWave && (
                     <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-2xl">
@@ -1000,7 +1213,7 @@ export function BlockBlastGame({
                         rotate: p.rotate,
                       }}
                       transition={{ duration: 0.52, ease: 'easeOut' }}
-                      className="absolute h-3.5 w-3.5 rounded-[4px]"
+                      className="absolute h-3.5 w-3.5 rounded-sm"
                       style={{
                         left: `${((p.col + 0.5) / BOARD_SIZE) * 100}%`,
                         top: `${((p.row + 0.5) / BOARD_SIZE) * 100}%`,
@@ -1011,7 +1224,7 @@ export function BlockBlastGame({
                   ))}
                 </div>
 
-                {/* Аркадные вылетающие надписи (GOOD! GREAT! AMAZING! COMBO!) */}
+                {/* Аркадные вылетающие надписи */}
                 <AnimatePresence>
                   {banner && (
                     <motion.div
@@ -1049,7 +1262,7 @@ export function BlockBlastGame({
                   )}
                 </AnimatePresence>
 
-                {/* Оверлей обратного отсчёта 3-2-1 */}
+                {/* Оверлей обратного отсчёта */}
                 {visualPhase === 'countdown' && (
                   <div className="absolute inset-0 z-30 flex flex-col items-center justify-center rounded-2xl bg-[#0B0E14]/85 backdrop-blur-sm">
                     <motion.div
@@ -1063,7 +1276,7 @@ export function BlockBlastGame({
                   </div>
                 )}
 
-                {/* Оверлей «Нет доступных ходов» */}
+                {/* Оверлей «Нет ходов» */}
                 {visualPhase === 'playing' && myStatus === 'eliminated' && (
                   <motion.div
                     initial={{ opacity: 0 }}
@@ -1084,7 +1297,7 @@ export function BlockBlastGame({
             </motion.div>
 
             {/* Лоток из 3 фигур */}
-            <div className="mt-4 grid w-full max-w-[420px] grid-cols-3 gap-2.5 rounded-3xl border border-white/10 bg-[#131824]/95 p-3 shadow-xl">
+            <div className="mt-4 grid w-full max-w-105 grid-cols-3 gap-2.5 rounded-3xl border border-white/10 bg-[#131824]/95 p-3 shadow-xl">
               {tray.map((slot, idx) => {
                 if (!slot) {
                   return <div key={`empty-${idx}`} className="h-24 sm:h-28" />;
@@ -1094,7 +1307,8 @@ export function BlockBlastGame({
                 const isSelected = selectedSlotIndex === idx && !drag;
                 const canFit = canPlaceAnywhere(board, slot.piece);
                 const maxDim = Math.max(slot.piece.width, slot.piece.height);
-                const previewCellPx = maxDim >= 5 ? 14 : maxDim === 4 ? 17 : maxDim === 3 ? 21 : 24;
+                const previewCellPx =
+                  maxDim >= 5 ? 14 : maxDim === 4 ? 17 : maxDim === 3 ? 21 : 24;
 
                 return (
                   <button
@@ -1112,7 +1326,7 @@ export function BlockBlastGame({
                     }`}
                   >
                     <div
-                      className="grid gap-[2px]"
+                      className="grid gap-0.5"
                       style={{
                         gridTemplateColumns: `repeat(${slot.piece.width}, ${previewCellPx}px)`,
                         gridTemplateRows: `repeat(${slot.piece.height}, ${previewCellPx}px)`,
@@ -1139,7 +1353,7 @@ export function BlockBlastGame({
             </div>
           </section>
 
-          {/* Правая колонка: Живой рейтинг и мини-доски соперников */}
+          {/* Правая колонка: Живой рейтинг и мини-доски */}
           <aside className="lg:col-span-5 xl:col-span-5 flex flex-col">
             <div className="rounded-3xl border border-white/10 bg-[#131824]/95 p-5 shadow-xl">
               <div className="mb-4 flex items-center justify-between">
@@ -1222,7 +1436,7 @@ export function BlockBlastGame({
         </main>
       )}
 
-      {/* Плавающая фигура под курсором / пальцем при перетаскивании */}
+      {/* Плавающая фигура при перетаскивании */}
       {drag && (
         <div
           className="pointer-events-none fixed z-50"

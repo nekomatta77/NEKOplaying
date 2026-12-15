@@ -68,6 +68,23 @@ async function generateUniqueRoomCode(): Promise<string> {
   throw new Error('Не удалось сгенерировать уникальный код комнаты. Попробуй ещё раз.');
 }
 
+function wasPlayerInActiveGame(room: RoomData, uid: string): boolean {
+  const gs = room.gameState as Record<string, unknown> | null | undefined;
+  if (!gs || typeof gs !== 'object') return false;
+
+  const playersMap = gs.players as Record<string, unknown> | undefined;
+  if (playersMap && typeof playersMap === 'object' && uid in playersMap) {
+    return true;
+  }
+
+  const scoresMap = gs.scores as Record<string, unknown> | undefined;
+  if (scoresMap && typeof scoresMap === 'object' && uid in scoresMap) {
+    return true;
+  }
+
+  return false;
+}
+
 export function getSortedPlayers(room: RoomData | null): RoomPlayer[] {
   if (!room?.players) return [];
   return Object.values(room.players).sort((a, b) => a.joinedAt - b.joinedAt);
@@ -75,7 +92,6 @@ export function getSortedPlayers(room: RoomData | null): RoomPlayer[] {
 
 /**
  * Вешает onDisconnect() только на узел игрока внутри комнаты.
- * Перерегистрируется при каждом восстановлении связи.
  */
 export function bindRoomPresence(
   roomCode: string,
@@ -113,6 +129,7 @@ export async function createRoom(input: CreateRoomInput): Promise<string> {
     code,
     name: input.name.trim() || `Комната ${input.profile.name}`,
     gameId: input.gameId,
+    ...(input.gameMode ? { gameMode: input.gameMode } : {}),
     hostUid: input.hostUid,
     hostName: input.profile.name,
     hostAvatar: input.profile.avatar,
@@ -137,7 +154,7 @@ export async function createRoom(input: CreateRoomInput): Promise<string> {
 }
 
 /**
- * Вход в существующую комнату по коду или из списка.
+ * Вход в существующую комнату (включая бесшовное возвращение участника после F5 во время игры).
  */
 export async function joinRoom(
   rawCode: string,
@@ -168,9 +185,11 @@ export async function joinRoom(
     const room = snap.val() as RoomData;
     const players = room.players ?? {};
     const existingPlayer = players[uid];
+    const isReturningParticipant =
+      Boolean(existingPlayer) || wasPlayerInActiveGame(room, uid);
     const currentCount = Object.keys(players).length;
 
-    if (!existingPlayer) {
+    if (!isReturningParticipant) {
       if (room.status === 'playing') {
         return {
           ok: false,
@@ -225,7 +244,7 @@ export async function joinRoom(
 }
 
 /**
- * Бесшовное восстановление комнаты после F5 (работает в том числе для одинокого хоста в окне ~15 сек).
+ * Бесшовное восстановление комнаты после F5 (работает и в лобби, и посреди активной партии).
  */
 export async function rejoinSavedRoom(
   uid: string,
@@ -308,6 +327,13 @@ export async function toggleRoomPrivacy(
   await set(ref(db, `rooms/${roomCode}/isPublic`), isPublic);
 }
 
+export async function updateRoomGameMode(
+  roomCode: string,
+  gameMode: string
+): Promise<void> {
+  await set(ref(db, `rooms/${roomCode}/gameMode`), gameMode);
+}
+
 export async function updatePlayerProfileInRoom(
   roomCode: string,
   uid: string,
@@ -372,7 +398,6 @@ export function subscribeRoom(
     const room = snapshot.val() as RoomData;
     const players = getSortedPlayers(room);
 
-    // Если в комнате есть игроки, но хост отвалился — самый ранний игрок забирает корону
     if (players.length > 0) {
       const hostStillHere = players.some((p) => p.uid === room.hostUid);
       if (!hostStillHere && players[0].uid === currentUid) {
@@ -419,7 +444,6 @@ export function subscribePublicRooms(
         const playerCount = room.players ? Object.keys(room.players).length : 0;
 
         if (playerCount === 0) {
-          // Комната пуста: даём ~15 сек на F5, затем удаляем мусорный узел
           if (typeof room.emptySince === 'number') {
             if (now - room.emptySince > EMPTY_ROOM_GRACE_MS) {
               void remove(ref(db, `rooms/${code}`));

@@ -31,6 +31,7 @@ export interface RoomData {
   code: string;
   name: string;
   gameId: string;
+  gameMode?: string;
   hostUid: string;
   hostName: string;
   hostAvatar: AvatarId;
@@ -47,6 +48,7 @@ export interface RoomData {
 export interface CreateRoomInput {
   name: string;
   gameId: string;
+  gameMode?: string;
   isPublic: boolean;
   maxPlayers: number;
   minPlayers: number;

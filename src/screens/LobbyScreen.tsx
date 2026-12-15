@@ -14,7 +14,7 @@ import { Avatar } from '../components/Avatars';
 import { ArcadeButton } from '../components/ui/ArcadeButton';
 import { CreateRoomModal } from '../components/modals/CreateRoomModal';
 import { EditProfileModal } from '../components/modals/EditProfileModal';
-import { getGameById } from '../games/registry';
+import { getGameById, getGameModeLabel } from '../games/registry';
 import { normalizeRoomCode } from '../services/roomService';
 
 interface LobbyScreenProps {
@@ -24,6 +24,7 @@ interface LobbyScreenProps {
   isBusy: boolean;
   onCreateRoom: (payload: {
     gameId: string;
+    gameMode?: string;
     name: string;
     isPublic: boolean;
     maxPlayers: number;
@@ -72,6 +73,7 @@ export function LobbyScreen({
 
   const handleConfirmCreate = async (payload: {
     gameId: string;
+    gameMode?: string;
     name: string;
     isPublic: boolean;
     maxPlayers: number;
@@ -106,7 +108,6 @@ export function LobbyScreen({
           </div>
 
           <div className="flex items-center gap-3">
-            {/* Индикатор онлайна */}
             <div className="inline-flex items-center gap-2 rounded-2xl border border-emerald-500/25 bg-emerald-500/10 px-3.5 py-2 text-xs font-bold text-emerald-300">
               <span className="relative flex h-2.5 w-2.5">
                 <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
@@ -115,7 +116,6 @@ export function LobbyScreen({
               <span>Онлайн: {onlineCount}</span>
             </div>
 
-            {/* Профиль игрока */}
             <button
               type="button"
               onClick={() => setIsEditProfileOpen(true)}
@@ -131,7 +131,7 @@ export function LobbyScreen({
           </div>
         </header>
 
-        {/* Панель действий: Создать игру + Войти по коду */}
+        {/* Панель действий */}
         <section className="mb-6 grid grid-cols-1 gap-4 md:grid-cols-12">
           <div className="md:col-span-6 flex items-center rounded-3xl border border-white/10 bg-[#131824]/95 p-4 shadow-xl">
             <ArcadeButton
@@ -209,6 +209,7 @@ export function LobbyScreen({
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               {publicRooms.map((room) => {
                 const gameMeta = getGameById(room.gameId);
+                const modeLabel = getGameModeLabel(room.gameId, room.gameMode);
                 const playersCount = room.players
                   ? Object.keys(room.players).length
                   : 0;
@@ -232,8 +233,8 @@ export function LobbyScreen({
                             {room.name}
                           </p>
                           <p className="truncate text-xs text-slate-400">
-                            {gameMeta?.title ?? room.gameId} •{' '}
-                            <span className="text-slate-300">{room.hostName}</span>
+                            {gameMeta?.title ?? room.gameId}
+                            {modeLabel ? ` · ${modeLabel}` : ''}
                           </p>
                         </div>
                       </div>
@@ -278,7 +279,6 @@ export function LobbyScreen({
         </section>
       </div>
 
-      {/* Модальные окна */}
       <CreateRoomModal
         isOpen={isCreateModalOpen}
         defaultHostName={profile.name}

@@ -16,7 +16,7 @@ import type { RoomData } from '../types/platform';
 import { Avatar } from '../components/Avatars';
 import { ArcadeButton } from '../components/ui/ArcadeButton';
 import { useToast } from '../components/ui/ToastProvider';
-import { getGameById } from '../games/registry';
+import { getGameById, getGameModeLabel } from '../games/registry';
 import { getSortedPlayers } from '../services/roomService';
 
 interface RoomLobbyScreenProps {
@@ -25,6 +25,7 @@ interface RoomLobbyScreenProps {
   isHost: boolean;
   onToggleReady: () => Promise<void>;
   onTogglePrivacy: () => Promise<void>;
+  onChangeGameMode: (mode: string) => Promise<void>;
   onStartGame: () => Promise<void>;
   onLeaveRoom: () => Promise<void>;
 }
@@ -35,6 +36,7 @@ export function RoomLobbyScreen({
   isHost,
   onToggleReady,
   onTogglePrivacy,
+  onChangeGameMode,
   onStartGame,
   onLeaveRoom,
 }: RoomLobbyScreenProps) {
@@ -45,6 +47,9 @@ export function RoomLobbyScreen({
 
   const gameMeta = getGameById(room.gameId);
   const GameIcon = gameMeta?.icon;
+  const activeModeId = room.gameMode ?? gameMeta?.defaultMode;
+  const activeModeLabel = getGameModeLabel(room.gameId, room.gameMode);
+
   const players = getSortedPlayers(room);
   const currentPlayer = players.find((p) => p.uid === currentUid);
 
@@ -128,6 +133,12 @@ export function RoomLobbyScreen({
                   {gameMeta?.title ?? room.gameId}
                 </span>
 
+                {activeModeLabel && (
+                  <span className="inline-flex items-center rounded-full border border-amber-400/30 bg-amber-400/15 px-3 py-1 text-xs font-bold text-amber-200">
+                    {activeModeLabel}
+                  </span>
+                )}
+
                 <span
                   className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold border ${
                     room.isPublic
@@ -152,6 +163,29 @@ export function RoomLobbyScreen({
               <h1 className="text-2xl sm:text-3xl font-black text-white">
                 {room.name}
               </h1>
+
+              {/* Переключатель режимов прямо в комнате (для хоста) */}
+              {isHost && gameMeta?.modes && gameMeta.modes.length > 0 && (
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  {gameMeta.modes.map((mode) => {
+                    const active = activeModeId === mode.id;
+                    return (
+                      <button
+                        key={mode.id}
+                        type="button"
+                        onClick={() => void onChangeGameMode(mode.id)}
+                        className={`rounded-xl border px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                          active
+                            ? 'border-amber-400/70 bg-amber-400/15 text-amber-200'
+                            : 'border-white/10 bg-[#0B0E14]/70 text-slate-400 hover:border-white/25 hover:text-white'
+                        }`}
+                      >
+                        {mode.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             {/* Код комнаты и кнопки копирования */}
@@ -262,7 +296,6 @@ export function RoomLobbyScreen({
               );
             })}
 
-            {/* Пустые слоты */}
             {Array.from({ length: emptySlotsCount }).map((_, idx) => (
               <div
                 key={`slot-${idx}`}

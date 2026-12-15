@@ -14,6 +14,11 @@ import { createInitialReactionState } from './reaction-duel/sync';
 
 export type GameAvailability = 'available' | 'coming_soon';
 
+export interface GameModeOption {
+  id: string;
+  label: string;
+}
+
 export interface GameModule {
   id: string;
   title: string;
@@ -27,7 +32,12 @@ export interface GameModule {
   gradientFrom: string;
   gradientTo: string;
   icon: LucideIcon;
-  createInitialState?: (players: RoomPlayer[]) => Record<string, unknown>;
+  modes?: GameModeOption[];
+  defaultMode?: string;
+  createInitialState?: (
+    players: RoomPlayer[],
+    gameMode?: string
+  ) => Record<string, unknown>;
   component?: ComponentType<GameComponentProps>;
 }
 
@@ -46,6 +56,12 @@ export const GAMES_REGISTRY: GameModule[] = [
     gradientFrom: '#F59E0B',
     gradientTo: '#EC4899',
     icon: LayoutGrid,
+    defaultMode: 'timer-180',
+    modes: [
+      { id: 'timer-180', label: 'Таймер 3 мин' },
+      { id: 'timer-120', label: 'Блиц 2 мин' },
+      { id: 'survival', label: 'До поражения' },
+    ],
     createInitialState: createInitialBlockBlastState,
     component: BlockBlastGame,
   },
@@ -100,4 +116,14 @@ export const GAMES_REGISTRY: GameModule[] = [
 
 export function getGameById(gameId: string): GameModule | undefined {
   return GAMES_REGISTRY.find((game) => game.id === gameId);
+}
+
+export function getGameModeLabel(
+  gameId: string,
+  gameMode?: string
+): string | null {
+  const game = getGameById(gameId);
+  if (!game?.modes || game.modes.length === 0) return null;
+  const targetId = gameMode ?? game.defaultMode ?? game.modes[0].id;
+  return game.modes.find((m) => m.id === targetId)?.label ?? game.modes[0].label;
 }
