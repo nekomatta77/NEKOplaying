@@ -1,15 +1,11 @@
 import { useState } from 'react';
 import { motion } from 'framer-motion';
 import {
+  ArrowLeft,
   Check,
-  Copy,
   Crown,
-  Globe,
   Link2,
-  Lock,
-  LogOut,
   Play,
-  UserPlus,
   Users,
 } from 'lucide-react';
 import type { RoomData } from '../types/platform';
@@ -24,7 +20,7 @@ interface RoomLobbyScreenProps {
   currentUid: string;
   isHost: boolean;
   onToggleReady: () => Promise<void>;
-  onTogglePrivacy: () => Promise<void>;
+  onTogglePrivacy?: () => Promise<void>;
   onChangeGameMode: (mode: string) => Promise<void>;
   onStartGame: () => Promise<void>;
   onLeaveRoom: () => Promise<void>;
@@ -35,7 +31,6 @@ export function RoomLobbyScreen({
   currentUid,
   isHost,
   onToggleReady,
-  onTogglePrivacy,
   onChangeGameMode,
   onStartGame,
   onLeaveRoom,
@@ -58,24 +53,14 @@ export function RoomLobbyScreen({
   const allReady = players.every((p) => p.uid === room.hostUid || p.isReady);
   const canStart = isHost && enoughPlayers && allReady;
 
-  const emptySlotsCount = Math.max(0, room.maxPlayers - players.length);
-
-  const copyToClipboard = async (text: string, label: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      showToast(label, 'success');
-    } catch {
-      showToast('Не удалось скопировать в буфер обмена.', 'error');
-    }
-  };
-
-  const handleCopyCode = () => {
-    void copyToClipboard(room.code, `Код комнаты ${room.code} скопирован`);
-  };
-
-  const handleCopyLink = () => {
+  const handleCopyInviteLink = async () => {
     const url = `${window.location.origin}${window.location.pathname}?room=${room.code}`;
-    void copyToClipboard(url, 'Ссылка-приглашение скопирована');
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast('Ссылка-приглашение скопирована', 'success');
+    } catch {
+      showToast('Не удалось скопировать ссылку', 'error');
+    }
   };
 
   const handleReadyClick = async () => {
@@ -98,6 +83,7 @@ export function RoomLobbyScreen({
   };
 
   const handleLeaveClick = async () => {
+    if (isLeaving) return;
     setIsLeaving(true);
     try {
       await onLeaveRoom();
@@ -106,134 +92,105 @@ export function RoomLobbyScreen({
     }
   };
 
-  let startHint = '';
+  let statusHint = '';
   if (!enoughPlayers) {
     const need = minPlayers - players.length;
-    startHint = `Нужно ещё ${need} ${need === 1 ? 'игрок' : 'игрока'}`;
+    statusHint = `Ждём ещё ${need} ${need === 1 ? 'игрока' : 'игроков'}`;
   } else if (!allReady) {
-    startHint = 'Ждём готовность всех игроков';
+    statusHint = 'Ждём готовность всех игроков';
   }
 
   return (
-    <div className="relative min-h-screen bg-arcade-glow pb-12">
-      <div className="pointer-events-none fixed inset-0 bg-arcade-grid opacity-55" />
+    <div className="relative flex h-full w-full flex-col overflow-hidden bg-arcade-glow">
+      <div className="pointer-events-none fixed inset-0 bg-arcade-grid opacity-50" />
 
-      <div className="relative z-10 mx-auto max-w-5xl px-4 sm:px-6 pt-6">
-        {/* Шапка комнаты */}
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="mb-6 rounded-3xl border border-white/10 bg-[#131824]/95 p-5 sm:p-6 shadow-2xl backdrop-blur-xl"
-        >
-          <div className="flex flex-col gap-5 md:flex-row md:items-center md:justify-between">
-            <div>
-              <div className="mb-2 flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-violet-500/15 px-3 py-1 text-xs font-bold text-violet-300 border border-violet-500/30">
-                  {GameIcon && <GameIcon className="h-3.5 w-3.5" />}
-                  {gameMeta?.title ?? room.gameId}
-                </span>
+      <div className="relative z-10 mx-auto flex h-full w-full max-w-lg flex-col gap-4 px-4 py-4 sm:py-6">
+        {/* Чистая верхняя шапка комнаты */}
+        <header className="flex shrink-0 items-center justify-between gap-3 rounded-3xl border border-white/10 bg-[#131824]/95 px-3.5 py-3 shadow-xl">
+          <button
+            type="button"
+            disabled={isLeaving}
+            onClick={() => void handleLeaveClick()}
+            title="Выйти в лобби"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-white/10 bg-[#0B0E14]/80 text-slate-300 transition hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300 cursor-pointer"
+          >
+            <ArrowLeft className="h-5 w-5" />
+          </button>
 
-                {activeModeLabel && (
-                  <span className="inline-flex items-center rounded-full border border-amber-400/30 bg-amber-400/15 px-3 py-1 text-xs font-bold text-amber-200">
-                    {activeModeLabel}
-                  </span>
-                )}
-
-                <span
-                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold border ${
-                    room.isPublic
-                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                      : 'bg-slate-500/15 text-slate-300 border-white/15'
-                  }`}
-                >
-                  {room.isPublic ? (
-                    <>
-                      <Globe className="h-3.5 w-3.5" />
-                      Открытая
-                    </>
-                  ) : (
-                    <>
-                      <Lock className="h-3.5 w-3.5" />
-                      По коду
-                    </>
-                  )}
-                </span>
-              </div>
-
-              <h1 className="text-2xl sm:text-3xl font-black text-white">
-                {room.name}
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-white shadow-md"
+              style={
+                gameMeta
+                  ? {
+                      backgroundImage: `linear-gradient(135deg, ${gameMeta.gradientFrom}, ${gameMeta.gradientTo})`,
+                    }
+                  : undefined
+              }
+            >
+              {GameIcon && <GameIcon className="h-4 w-4" />}
+            </div>
+            <div className="min-w-0">
+              <h1 className="truncate text-base sm:text-lg font-black text-white leading-tight">
+                {gameMeta?.title ?? room.gameId}
               </h1>
-
-              {/* Переключатель режимов прямо в комнате (для хоста) */}
-              {isHost && gameMeta?.modes && gameMeta.modes.length > 0 && (
-                <div className="mt-3 flex flex-wrap items-center gap-2">
-                  {gameMeta.modes.map((mode) => {
-                    const active = activeModeId === mode.id;
-                    return (
-                      <button
-                        key={mode.id}
-                        type="button"
-                        onClick={() => void onChangeGameMode(mode.id)}
-                        className={`rounded-xl border px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
-                          active
-                            ? 'border-amber-400/70 bg-amber-400/15 text-amber-200'
-                            : 'border-white/10 bg-[#0B0E14]/70 text-slate-400 hover:border-white/25 hover:text-white'
-                        }`}
-                      >
-                        {mode.label}
-                      </button>
-                    );
-                  })}
-                </div>
+              {!isHost && activeModeLabel && (
+                <p className="text-[11px] font-semibold text-slate-400">
+                  {activeModeLabel}
+                </p>
               )}
             </div>
-
-            {/* Код комнаты и кнопки копирования */}
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 rounded-2xl border border-white/10 bg-[#0B0E14]/90 p-3.5">
-              <div className="px-2 text-center sm:text-left">
-                <span className="block text-[10px] font-bold uppercase tracking-widest text-slate-500">
-                  Код
-                </span>
-                <span className="font-mono text-3xl font-black tracking-[0.22em] text-cyan-300">
-                  {room.code}
-                </span>
-              </div>
-
-              <div className="flex gap-2">
-                <ArcadeButton
-                  size="sm"
-                  variant="slate"
-                  leftIcon={<Copy className="h-4 w-4" />}
-                  onClick={handleCopyCode}
-                >
-                  Код
-                </ArcadeButton>
-                <ArcadeButton
-                  size="sm"
-                  variant="cyan"
-                  leftIcon={<Link2 className="h-4 w-4" />}
-                  onClick={handleCopyLink}
-                >
-                  Ссылка
-                </ArcadeButton>
-              </div>
-            </div>
           </div>
-        </motion.div>
 
-        {/* Сетка игроков */}
-        <div className="mb-6 rounded-3xl border border-white/10 bg-[#131824]/95 p-5 sm:p-6 shadow-xl">
-          <div className="mb-4 flex items-center justify-between">
+          <button
+            type="button"
+            onClick={() => void handleCopyInviteLink()}
+            title="Скопировать ссылку-приглашение"
+            className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-2xl border border-cyan-400/30 bg-cyan-500/12 px-3.5 text-xs font-bold text-cyan-200 transition hover:bg-cyan-500/20 cursor-pointer"
+          >
+            <Link2 className="h-4 w-4" />
+            <span className="hidden sm:inline">Пригласить</span>
+          </button>
+        </header>
+
+        {/* Компактный переключатель режимов для хоста */}
+        {isHost && gameMeta?.modes && gameMeta.modes.length > 0 && (
+          <div className="grid shrink-0 grid-cols-3 gap-1.5 rounded-2xl border border-white/10 bg-[#131824]/95 p-1.5 shadow-lg">
+            {gameMeta.modes.map((mode) => {
+              const active = activeModeId === mode.id;
+              return (
+                <button
+                  key={mode.id}
+                  type="button"
+                  onClick={() => void onChangeGameMode(mode.id)}
+                  className={`rounded-xl py-2 text-xs font-bold transition cursor-pointer ${
+                    active
+                      ? 'bg-violet-600 text-white shadow'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {mode.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Карточка игроков */}
+        <section className="flex min-h-0 flex-1 flex-col rounded-3xl border border-white/10 bg-[#131824]/95 p-4 sm:p-5 shadow-xl">
+          <div className="mb-3.5 flex shrink-0 items-center justify-between">
             <div className="flex items-center gap-2">
-              <Users className="h-5 w-5 text-cyan-400" />
-              <h2 className="text-lg font-extrabold text-white">Игроки</h2>
+              <Users className="h-4 w-4 text-cyan-400" />
+              <h2 className="text-sm font-extrabold uppercase tracking-wider text-slate-300">
+                Игроки
+              </h2>
             </div>
-            <span className="rounded-xl bg-white/5 px-3 py-1 text-xs font-bold text-slate-300">
-              {players.length} / {room.maxPlayers}
+            <span className="rounded-full bg-white/5 px-2.5 py-0.5 font-mono text-xs font-bold text-slate-300">
+              {players.length}/{room.maxPlayers}
             </span>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
+          <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto overscroll-contain pr-0.5">
             {players.map((player) => {
               const playerIsHost = player.uid === room.hostUid;
               const isMe = player.uid === currentUid;
@@ -242,133 +199,105 @@ export function RoomLobbyScreen({
               return (
                 <motion.div
                   key={player.uid}
-                  layout
-                  initial={{ opacity: 0, scale: 0.92 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  className={`relative flex items-center gap-3 rounded-2xl border p-3.5 transition ${
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  className={`flex items-center justify-between gap-3 rounded-2xl border p-3 ${
                     isMe
-                      ? 'border-violet-500/45 bg-violet-500/10'
-                      : 'border-white/10 bg-[#0B0E14]/80'
+                      ? 'border-violet-500/45 bg-violet-500/12'
+                      : 'border-white/8 bg-[#0B0E14]/80'
                   }`}
                 >
-                  <div className="relative">
-                    <Avatar avatarId={player.avatar} size="md" />
-                    {playerIsHost && (
-                      <span
-                        title="Хост"
-                        className="absolute -right-1.5 -top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-amber-400 text-slate-950 shadow-md"
-                      >
-                        <Crown className="h-3.5 w-3.5" strokeWidth={2.5} />
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="relative">
+                      <Avatar avatarId={player.avatar} size="md" />
+                      {playerIsHost && (
+                        <span
+                          title="Хост"
+                          className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full bg-amber-400 text-slate-950 shadow"
+                        >
+                          <Crown className="h-3 w-3" strokeWidth={2.5} />
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <p className="truncate text-sm font-bold text-white">
+                          {player.name}
+                        </p>
+                        {isMe && (
+                          <span className="shrink-0 rounded bg-violet-500/25 px-1.5 py-0.5 text-[10px] font-bold text-violet-200">
+                            Вы
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-xs font-medium text-slate-400">
+                        {playerIsHost ? 'Хост' : 'Игрок'}
                       </span>
-                    )}
-                  </div>
-
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <p className="truncate text-sm font-bold text-white">
-                        {player.name}
-                      </p>
-                      {isMe && (
-                        <span className="shrink-0 rounded bg-violet-500/25 px-1.5 py-0.5 text-[10px] font-bold text-violet-200">
-                          Вы
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="mt-1">
-                      {playerIsHost ? (
-                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-300">
-                          Хост
-                        </span>
-                      ) : readyState ? (
-                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-400">
-                          <Check className="h-3.5 w-3.5 stroke-3" />
-                          Готов
-                        </span>
-                      ) : (
-                        <span className="text-xs font-medium text-slate-500">
-                          Не готов
-                        </span>
-                      )}
                     </div>
                   </div>
+
+                  {playerIsHost ? (
+                    <span className="shrink-0 rounded-full border border-amber-400/25 bg-amber-400/10 px-2.5 py-1 text-[11px] font-bold text-amber-300">
+                      Готов
+                    </span>
+                  ) : readyState ? (
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-300">
+                      <Check className="h-3 w-3 stroke-3" />
+                      Готов
+                    </span>
+                  ) : (
+                    <span className="shrink-0 rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] font-semibold text-slate-400">
+                      Ожидает
+                    </span>
+                  )}
                 </motion.div>
               );
             })}
 
-            {Array.from({ length: emptySlotsCount }).map((_, idx) => (
-              <div
-                key={`slot-${idx}`}
-                className="flex items-center justify-center gap-2 rounded-2xl border border-dashed border-white/10 bg-[#0B0E14]/35 p-3.5 text-slate-600 min-h-20"
-              >
-                <UserPlus className="h-4 w-4" />
-                <span className="text-xs font-semibold">Свободно</span>
+            {!enoughPlayers && (
+              <div className="flex items-center justify-center gap-2 rounded-2xl border border-dashed border-white/10 bg-[#0B0E14]/35 py-4 text-xs font-semibold text-slate-400">
+                <span className="h-2 w-2 rounded-full bg-cyan-400 animate-pulse" />
+                <span>{statusHint}</span>
               </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Нижняя панель управления */}
-        <div className="flex flex-col gap-4 rounded-3xl border border-white/10 bg-[#131824]/95 p-5 shadow-xl sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex flex-wrap items-center gap-3">
-            <ArcadeButton
-              variant="danger"
-              leftIcon={<LogOut className="h-4 w-4" />}
-              loading={isLeaving}
-              onClick={() => void handleLeaveClick()}
-            >
-              Выйти
-            </ArcadeButton>
-
-            {isHost && (
-              <ArcadeButton
-                variant="slate"
-                leftIcon={
-                  room.isPublic ? (
-                    <Lock className="h-4 w-4 text-violet-300" />
-                  ) : (
-                    <Globe className="h-4 w-4 text-emerald-300" />
-                  )
-                }
-                onClick={() => void onTogglePrivacy()}
-              >
-                {room.isPublic ? 'Скрыть комнату' : 'Открыть комнату'}
-              </ArcadeButton>
             )}
           </div>
+        </section>
 
-          <div className="flex flex-col items-stretch sm:items-end gap-1.5">
-            {isHost ? (
-              <>
-                <ArcadeButton
-                  variant="emerald"
-                  size="lg"
-                  disabled={!canStart}
-                  loading={isStarting}
-                  leftIcon={<Play className="h-5 w-5 fill-current" />}
-                  onClick={() => void handleStartClick()}
-                >
-                  Начать игру
-                </ArcadeButton>
-                {startHint && (
-                  <span className="text-center sm:text-right text-xs font-medium text-amber-300/90">
-                    {startHint}
-                  </span>
-                )}
-              </>
-            ) : (
+        {/* Нижняя кнопка действия */}
+        <footer className="shrink-0 space-y-2">
+          {isHost ? (
+            <>
               <ArcadeButton
-                variant={currentPlayer?.isReady ? 'slate' : 'emerald'}
+                variant="emerald"
                 size="lg"
-                loading={isTogglingReady}
-                leftIcon={<Check className="h-5 w-5" strokeWidth={2.5} />}
-                onClick={() => void handleReadyClick()}
+                fullWidth
+                disabled={!canStart}
+                loading={isStarting}
+                leftIcon={<Play className="h-5 w-5 fill-current" />}
+                onClick={() => void handleStartClick()}
               >
-                {currentPlayer?.isReady ? 'Отменить готовность' : 'Готов'}
+                Начать игру
               </ArcadeButton>
-            )}
-          </div>
-        </div>
+              {statusHint && (
+                <p className="text-center text-xs font-semibold text-slate-400">
+                  {statusHint}
+                </p>
+              )}
+            </>
+          ) : (
+            <ArcadeButton
+              variant={currentPlayer?.isReady ? 'slate' : 'emerald'}
+              size="lg"
+              fullWidth
+              loading={isTogglingReady}
+              leftIcon={<Check className="h-5 w-5" strokeWidth={2.5} />}
+              onClick={() => void handleReadyClick()}
+            >
+              {currentPlayer?.isReady ? 'Отменить готовность' : 'Готов'}
+            </ArcadeButton>
+          )}
+        </footer>
       </div>
     </div>
   );

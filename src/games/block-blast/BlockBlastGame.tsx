@@ -209,14 +209,10 @@ function formatTimerClock(msValue: number, roundUp: boolean): string {
 
 function getModeBadgeText(mode: BlockBlastMode): string {
   if (mode === 'survival') return 'До поражения';
-  if (mode === 'timer-120') return 'Блиц 2 мин';
-  return 'Таймер 3 мин';
+  if (mode === 'timer-120') return '2 мин';
+  return '3 мин';
 }
 
-/**
- * Изолированный таймер: обновляет только свой текст раз в ~250 мс,
- * не вызывая ни одного лишнего ре-рендера игровой доски на iPhone.
- */
 const MatchTimerBadge = memo(function MatchTimerBadge({
   isSurvival,
   isCountdown,
@@ -277,9 +273,6 @@ const MatchTimerBadge = memo(function MatchTimerBadge({
   );
 });
 
-/**
- * Изолированный оверлей обратного отсчёта 3-2-1 перед началом матча.
- */
 const CountdownOverlay = memo(function CountdownOverlay({
   countdownEndsAt,
   onFinished,
@@ -329,9 +322,6 @@ const CountdownOverlay = memo(function CountdownOverlay({
   );
 });
 
-/**
- * Оптимизированный глянцевый блок без тяжёлого размытия теней на 64 клетках (стабильные 60/120 FPS на iOS).
- */
 const GlossyBlock = memo(function GlossyBlock({
   color,
   specialStyle,
@@ -458,7 +448,6 @@ export function BlockBlastGame({
   const [activeStyleId, setActiveStyleId] = useState<string | null>(null);
   const [allClearCount, setAllClearCount] = useState(0);
 
-  // Лёгкое состояние перетаскивания: координаты НЕ хранятся в React state!
   const [activeDrag, setActiveDrag] = useState<ActiveDragInfo | null>(null);
   const [hoverAnchor, setHoverAnchor] = useState<GridAnchor | null>(null);
   const [selectedSlotIndex, setSelectedSlotIndex] = useState<number | null>(null);
@@ -483,7 +472,6 @@ export function BlockBlastGame({
     [activeStyleId]
   );
 
-  // Кэш проверки вместимости каждой фигуры (вместо пересчёта на каждом рендере)
   const canFitSlots = useMemo(
     () => tray.map((slot) => (slot ? canPlaceAnywhere(board, slot.piece) : false)),
     [board, tray]
@@ -512,7 +500,6 @@ export function BlockBlastGame({
     setCountdownDone(true);
   }, []);
 
-  // Инициализация или восстановление прогресса при F5
   useEffect(() => {
     if (!gameState) return;
     if (activeSeedRef.current === gameState.seed) return;
@@ -589,7 +576,6 @@ export function BlockBlastGame({
     setFlashWave(null);
   }, [gameState, room.code, currentUid]);
 
-  // Точное завершение по таймеру без периодических ре-рендеров + защита от сворачивания Safari на iPhone
   useEffect(() => {
     if (!gameState || isSurvival || effectiveEndsAt === null) return;
     if (gameState.phase === 'finished') return;
@@ -626,7 +612,6 @@ export function BlockBlastGame({
     };
   }, [gameState, isSurvival, effectiveEndsAt, isHost, room.code]);
 
-  // Обновление кэша размеров поля при ресайзе/повороте экрана
   const refreshBoardMetrics = useCallback((): CachedBoardMetrics | null => {
     const el = boardRef.current;
     if (!el) return null;
@@ -648,7 +633,6 @@ export function BlockBlastGame({
     return () => window.removeEventListener('resize', refreshBoardMetrics);
   }, [refreshBoardMetrics, visualPhase]);
 
-  // Фанфары при завершении матча
   useEffect(() => {
     if (
       gameState &&
@@ -664,7 +648,6 @@ export function BlockBlastGame({
     }
   }, [gameState, visualPhase]);
 
-  // Завершение по выбыванию всех игроков
   const shouldFinishByElimination = useMemo(() => {
     if (!gameState || gameState.phase === 'finished') return false;
     const remotePlayers = gameState.players ?? {};
@@ -702,7 +685,6 @@ export function BlockBlastGame({
     return () => window.clearTimeout(timer);
   }, [isHost, gameState, shouldFinishByElimination, room.code]);
 
-  // Вычисление клетки поля по кэшированным координатам (без reflow DOM!)
   const computeGridAnchorFromCache = useCallback(
     (
       pointerX: number,
@@ -804,10 +786,8 @@ export function BlockBlastGame({
         window.setTimeout(() => playEliminatedSound(), 220);
       }
 
-      // GPU-частицы, вспышки и надписи — строго при разрушении линий
       if (resolved.linesCount > 0) {
         const burstId = Date.now();
-        // Оптимизированное число осколков для iOS (1 на клетку — идеально плавно)
         const nextParticles: BurstParticle[] = resolved.clearedCells.map(
           (cell, idx) => ({
             id: `${burstId}-${idx}`,
@@ -910,7 +890,6 @@ export function BlockBlastGame({
     ]
   );
 
-  // Прямой GPU-трекинг перетаскивания без ре-рендера React на каждый пиксель!
   useEffect(() => {
     if (!activeDrag) return;
 
@@ -921,7 +900,6 @@ export function BlockBlastGame({
       el.style.transform = `translate3d(${x}px, ${y - offsetY}px, 0) translate(-50%, -50%) scale(1.04)`;
     };
 
-    // Сразу ставим на стартовую точку касания
     applyOverlayTransform(dragPosRef.current.x, dragPosRef.current.y);
 
     const handleMove = (e: PointerEvent) => {
@@ -963,7 +941,6 @@ export function BlockBlastGame({
       }
     };
 
-    // Блокируем резиновый скролл iOS Safari строго на время перетаскивания блока
     const blockTouchScroll = (e: TouchEvent) => {
       e.preventDefault();
     };
@@ -994,8 +971,6 @@ export function BlockBlastGame({
 
     e.preventDefault();
     playPickupSound();
-
-    // Кэшируем геометрию доски ровно 1 раз перед началом движения пальца
     refreshBoardMetrics();
 
     const isTouch = e.pointerType === 'touch';
@@ -1109,7 +1084,7 @@ export function BlockBlastGame({
 
   if (!gameState) {
     return (
-      <div className="flex min-h-dvh items-center justify-center bg-arcade-glow text-slate-300">
+      <div className="flex h-full items-center justify-center bg-arcade-glow text-slate-300">
         Загрузка Block Blast...
       </div>
     );
@@ -1135,12 +1110,17 @@ export function BlockBlastGame({
           ? [{ entry: leaderboard[0], place: 1 }]
           : [];
 
+  // Динамическая ширина игровой колонки: поле + лоток + шапка всегда влезают в экран телефона без скролла
+  const playColumnStyle: CSSProperties = {
+    width: 'min(420px, calc(100vw - 24px), calc(100dvh - 285px))',
+  };
+
   return (
-    <div className="relative flex min-h-dvh flex-col bg-arcade-glow pb-6 sm:pb-10 select-none">
+    <div className="relative flex h-full w-full flex-col overflow-hidden bg-arcade-glow select-none">
       <div className="pointer-events-none fixed inset-0 bg-arcade-grid opacity-45" />
 
-      {/* Компактная мобильная шапка */}
-      <header className="relative z-10 mx-auto flex w-full max-w-6xl items-center justify-between gap-2 px-3 pt-3 sm:px-6 sm:pt-4">
+      {/* Компактная шапка */}
+      <header className="relative z-10 mx-auto flex w-full max-w-6xl shrink-0 items-center justify-between gap-2 px-3 pt-2.5 sm:px-6 sm:pt-4">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <div className="flex h-9 w-9 sm:h-10 sm:w-10 shrink-0 items-center justify-center rounded-xl bg-linear-to-br from-amber-400 to-rose-500 text-slate-950 shadow-lg">
             <LayoutGrid className="h-4 w-4 sm:h-5 sm:w-5" strokeWidth={2.5} />
@@ -1154,13 +1134,9 @@ export function BlockBlastGame({
                 {getModeBadgeText(gameMode)}
               </span>
             </div>
-            <p className="text-[11px] sm:text-xs font-semibold text-slate-400">
-              #{room.code}
-            </p>
           </div>
         </div>
 
-        {/* Изолированный таймер */}
         {visualPhase !== 'finished' && (
           <MatchTimerBadge
             isSurvival={isSurvival}
@@ -1171,7 +1147,6 @@ export function BlockBlastGame({
           />
         )}
 
-        {/* Кнопки управления */}
         <div className="flex items-center gap-1.5 sm:gap-2">
           <FullscreenControl />
 
@@ -1210,7 +1185,7 @@ export function BlockBlastGame({
 
       {/* ==================== ФИНАЛЬНЫЙ ПЬЕДЕСТАЛ ==================== */}
       {visualPhase === 'finished' ? (
-        <main className="relative z-10 mx-auto mt-3 sm:mt-6 flex w-full max-w-3xl flex-1 flex-col px-3 sm:px-6 pb-24 sm:pb-6">
+        <main className="relative z-10 mx-auto mt-3 sm:mt-5 flex min-h-0 w-full max-w-3xl flex-1 flex-col overflow-y-auto overscroll-contain px-3 sm:px-6 pb-24 sm:pb-6">
           <motion.div
             initial={{ opacity: 0, y: 14 }}
             animate={{ opacity: 1, y: 0 }}
@@ -1446,18 +1421,18 @@ export function BlockBlastGame({
           </div>
         </main>
       ) : (
-        /* ==================== ИГРОВАЯ АРЕНА ==================== */
-        <main className="relative z-10 mx-auto mt-2.5 sm:mt-4 grid w-full max-w-6xl flex-1 grid-cols-1 gap-4 sm:gap-6 px-3 sm:px-6 lg:grid-cols-12">
-          {/* Живая строка соперников над полем на смартфонах */}
+        /* ==================== СТАТИЧНАЯ ИГРОВАЯ АРЕНА ==================== */
+        <main className="relative z-10 mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col items-center justify-center gap-2.5 overflow-hidden px-3 py-2 sm:px-6 lg:grid lg:grid-cols-12 lg:items-start lg:gap-6 lg:py-4">
+          {/* Живая полоса соперников сверху на смартфонах */}
           {leaderboard.length > 1 && (
-            <div className="flex gap-2 overflow-x-auto pb-1 lg:hidden">
+            <div className="flex w-full shrink-0 gap-2 overflow-x-auto lg:hidden">
               {leaderboard.map((entry, idx) => {
                 const isMe = entry.player.uid === currentUid;
                 const isEliminated = entry.status === 'eliminated';
                 return (
                   <div
                     key={entry.player.uid}
-                    className={`flex shrink-0 items-center gap-2 rounded-2xl border px-2.5 py-1.5 ${
+                    className={`flex shrink-0 items-center gap-2 rounded-2xl border px-2.5 py-1 ${
                       isMe
                         ? 'border-violet-500/50 bg-violet-500/15'
                         : 'border-white/10 bg-[#131824]'
@@ -1491,309 +1466,311 @@ export function BlockBlastGame({
             </div>
           )}
 
-          {/* Центральная игровая зона */}
-          <section className="lg:col-span-7 xl:col-span-7 flex flex-col items-center">
-            {/* Панель счёта, комбо и стиля */}
-            <div className="mb-2.5 sm:mb-3 flex w-full max-w-105 items-center justify-between gap-3 rounded-2xl border border-white/10 bg-[#131824] px-3.5 py-2.5 sm:px-4 sm:py-3 shadow-lg">
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
-                    Счёт
-                  </span>
-                  {activeSpecialStyle && (
-                    <span
-                      className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/5 px-2 py-0.5 text-[10px] font-bold"
-                      style={{ color: activeSpecialStyle.badgeColor }}
-                    >
-                      <Palette className="h-2.5 w-2.5" />
-                      {activeSpecialStyle.name}
+          {/* Центральная игровая колонка (всегда вписывается по высоте без скролла) */}
+          <section className="flex flex-col items-center justify-center lg:col-span-7">
+            <div className="flex flex-col items-center" style={playColumnStyle}>
+              {/* Панель счёта, комбо и стиля */}
+              <div className="mb-2 sm:mb-3 flex w-full items-center justify-between gap-3 rounded-2xl border border-white/10 bg-[#131824] px-3.5 py-2 sm:px-4 sm:py-2.5 shadow-lg">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
+                      Счёт
                     </span>
-                  )}
-                </div>
-                <span className="block font-mono text-2xl sm:text-3xl font-black leading-none text-white mt-0.5">
-                  {score}
-                </span>
-              </div>
-
-              <div className="flex flex-col items-end gap-1.5">
-                <div className="flex items-center gap-1.5">
-                  <Flame
-                    className={`h-4 w-4 ${
-                      combo >= 2
-                        ? 'text-amber-400 fill-amber-400'
-                        : 'text-slate-600'
-                    }`}
-                  />
-                  <span
-                    className={`font-display text-xs sm:text-sm font-black tracking-wide ${
-                      combo >= 2 ? 'text-amber-300' : 'text-slate-500'
-                    }`}
-                  >
-                    {combo >= 2 ? `COMBO x${combo}` : `Линий: ${linesCleared}`}
+                    {activeSpecialStyle && (
+                      <span
+                        className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/5 px-2 py-0.5 text-[10px] font-bold"
+                        style={{ color: activeSpecialStyle.badgeColor }}
+                      >
+                        <Palette className="h-2.5 w-2.5" />
+                        {activeSpecialStyle.name}
+                      </span>
+                    )}
+                  </div>
+                  <span className="block font-mono text-2xl sm:text-3xl font-black leading-none text-white mt-0.5">
+                    {score}
                   </span>
                 </div>
 
-                <div className="flex gap-1">
-                  {Array.from({ length: COMBO_WINDOW_MOVES }).map((_, idx) => (
-                    <span
-                      key={idx}
-                      className={`h-1.5 w-5 sm:w-6 rounded-full ${
-                        idx < comboFuse
-                          ? 'bg-linear-to-r from-amber-400 to-rose-500'
-                          : 'bg-white/10'
+                <div className="flex flex-col items-end gap-1.5">
+                  <div className="flex items-center gap-1.5">
+                    <Flame
+                      className={`h-4 w-4 ${
+                        combo >= 2
+                          ? 'text-amber-400 fill-amber-400'
+                          : 'text-slate-600'
                       }`}
                     />
-                  ))}
+                    <span
+                      className={`font-display text-xs sm:text-sm font-black tracking-wide ${
+                        combo >= 2 ? 'text-amber-300' : 'text-slate-500'
+                      }`}
+                    >
+                      {combo >= 2 ? `COMBO x${combo}` : `Линий: ${linesCleared}`}
+                    </span>
+                  </div>
+
+                  <div className="flex gap-1">
+                    {Array.from({ length: COMBO_WINDOW_MOVES }).map((_, idx) => (
+                      <span
+                        key={idx}
+                        className={`h-1.5 w-5 sm:w-6 rounded-full ${
+                          idx < comboFuse
+                            ? 'bg-linear-to-r from-amber-400 to-rose-500'
+                            : 'bg-white/10'
+                        }`}
+                      />
+                    ))}
+                  </div>
                 </div>
               </div>
-            </div>
 
-            {/* Доска 8×8 */}
-            <div
-              key={shakeKey}
-              className={`relative w-full max-w-105 aspect-square rounded-3xl border-2 bg-[#0D1322] p-2 sm:p-2.5 shadow-2xl ${
-                shakeKey > 0 ? 'bb-board-shake' : ''
-              }`}
-              style={{
-                borderColor: activeSpecialStyle
-                  ? activeSpecialStyle.boardRing
-                  : 'rgba(255, 255, 255, 0.12)',
-              }}
-            >
+              {/* Доска 8×8 */}
               <div
-                ref={boardRef}
-                className="relative grid h-full w-full grid-cols-8 grid-rows-8 gap-1 sm:gap-1.5 touch-none"
+                key={shakeKey}
+                className={`relative w-full aspect-square rounded-3xl border-2 bg-[#0D1322] p-2 sm:p-2.5 shadow-2xl ${
+                  shakeKey > 0 ? 'bb-board-shake' : ''
+                }`}
+                style={{
+                  borderColor: activeSpecialStyle
+                    ? activeSpecialStyle.boardRing
+                    : 'rgba(255, 255, 255, 0.12)',
+                }}
               >
-                {board.map((rowArr, r) =>
-                  rowArr.map((cellColor, c) => {
-                    const key = `${r},${c}`;
-                    const isGhost = ghostCells.has(key);
-                    const willClear =
-                      previewClears.rows.has(r) || previewClears.cols.has(c);
+                <div
+                  ref={boardRef}
+                  className="relative grid h-full w-full grid-cols-8 grid-rows-8 gap-1 sm:gap-1.5 touch-none"
+                >
+                  {board.map((rowArr, r) =>
+                    rowArr.map((cellColor, c) => {
+                      const key = `${r},${c}`;
+                      const isGhost = ghostCells.has(key);
+                      const willClear =
+                        previewClears.rows.has(r) || previewClears.cols.has(c);
 
-                    const displayColor = isGhost
-                      ? activeDrag?.piece.color ?? null
-                      : cellColor;
+                      const displayColor = isGhost
+                        ? activeDrag?.piece.color ?? null
+                        : cellColor;
 
-                    return (
-                      <div
-                        key={key}
-                        onClick={() => handleCellClick(r, c)}
-                        className={`bb-cell relative rounded-md sm:rounded-lg ${
-                          willClear
-                            ? 'bg-amber-400/20 ring-1 ring-amber-300/60'
-                            : 'bg-[#171F34]'
-                        }`}
-                      >
-                        {displayColor && (
-                          <GlossyBlock
-                            color={
-                              willClear && activeDrag && !isGhost
-                                ? activeDrag.piece.color
-                                : displayColor
-                            }
-                            specialStyle={activeSpecialStyle}
-                            preview={isGhost}
-                            willClear={willClear}
-                          />
-                        )}
-                      </div>
-                    );
-                  })
-                )}
-
-                {/* GPU-вспышка при очистке линий */}
-                {flashWave && (
-                  <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-2xl">
-                    {flashWave.rows.map((r) => (
-                      <div
-                        key={`row-${flashWave.id}-${r}`}
-                        className="bb-flash-row absolute left-0 right-0 rounded-lg"
-                        style={{
-                          top: `${(r / BOARD_SIZE) * 100}%`,
-                          height: `${100 / BOARD_SIZE}%`,
-                          backgroundColor:
-                            activeSpecialStyle?.borderTop ??
-                            BLOCK_COLORS[flashWave.color].topLight,
-                        }}
-                      />
-                    ))}
-                    {flashWave.cols.map((c) => (
-                      <div
-                        key={`col-${flashWave.id}-${c}`}
-                        className="bb-flash-col absolute top-0 bottom-0 rounded-lg"
-                        style={{
-                          left: `${(c / BOARD_SIZE) * 100}%`,
-                          width: `${100 / BOARD_SIZE}%`,
-                          backgroundColor:
-                            activeSpecialStyle?.borderTop ??
-                            BLOCK_COLORS[flashWave.color].topLight,
-                        }}
-                      />
-                    ))}
-                  </div>
-                )}
-
-                {/* GPU-частицы блоков (CSS compositor — 60/120 FPS на iOS) */}
-                {particles.length > 0 && (
-                  <div className="pointer-events-none absolute inset-0 overflow-visible">
-                    {particles.map((p) => {
-                      const style: ParticleCssVars = {
-                        left: `${((p.col + 0.5) / BOARD_SIZE) * 100}%`,
-                        top: `${((p.row + 0.5) / BOARD_SIZE) * 100}%`,
-                        background:
-                          activeSpecialStyle?.background ??
-                          BLOCK_COLORS[p.color].fill,
-                        '--dx': `${p.dx}px`,
-                        '--dy': `${p.dy}px`,
-                        '--rot': `${p.rotate}deg`,
-                      };
                       return (
                         <div
-                          key={p.id}
-                          className="bb-particle absolute h-3.5 w-3.5 rounded-sm"
-                          style={style}
-                        />
+                          key={key}
+                          onClick={() => handleCellClick(r, c)}
+                          className={`bb-cell relative rounded-md sm:rounded-lg ${
+                            willClear
+                              ? 'bg-amber-400/20 ring-1 ring-amber-300/60'
+                              : 'bg-[#171F34]'
+                          }`}
+                        >
+                          {displayColor && (
+                            <GlossyBlock
+                              color={
+                                willClear && activeDrag && !isGhost
+                                  ? activeDrag.piece.color
+                                  : displayColor
+                              }
+                              specialStyle={activeSpecialStyle}
+                              preview={isGhost}
+                              willClear={willClear}
+                            />
+                          )}
+                        </div>
                       );
-                    })}
-                  </div>
-                )}
-
-                {/* Аркадные вылетающие надписи */}
-                <AnimatePresence>
-                  {banner && (
-                    <motion.div
-                      key={banner.id}
-                      initial={{ opacity: 0, scale: 0.6, y: 16 }}
-                      animate={{ opacity: 1, scale: 1, y: -12 }}
-                      exit={{ opacity: 0, scale: 1.08, y: -34 }}
-                      transition={{ duration: 0.22, ease: 'easeOut' }}
-                      className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center px-3 text-center"
-                    >
-                      <span
-                        className={`font-display text-4xl sm:text-5xl font-black tracking-tight drop-shadow-[0_4px_12px_rgba(0,0,0,0.85)] ${
-                          banner.accent === 'emerald'
-                            ? 'bg-linear-to-b from-emerald-200 to-emerald-500 bg-clip-text text-transparent'
-                            : banner.accent === 'rose'
-                              ? 'bg-linear-to-b from-amber-200 via-rose-400 to-fuchsia-500 bg-clip-text text-transparent'
-                              : banner.accent === 'gold'
-                                ? 'bg-linear-to-b from-yellow-200 to-amber-500 bg-clip-text text-transparent'
-                                : 'bg-linear-to-b from-cyan-200 to-blue-400 bg-clip-text text-transparent'
-                        }`}
-                      >
-                        {banner.title}
-                      </span>
-
-                      {banner.subtitle && (
-                        <span className="mt-1 rounded-full border border-amber-300/50 bg-black/80 px-3 py-0.5 font-display text-xs sm:text-sm font-black text-amber-300">
-                          {banner.subtitle}
-                        </span>
-                      )}
-
-                      <span className="mt-1 font-mono text-xl font-black text-white drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)]">
-                        +{banner.points}
-                      </span>
-                    </motion.div>
+                    })
                   )}
-                </AnimatePresence>
 
-                {/* Изолированный оверлей отсчёта */}
-                {visualPhase === 'countdown' && (
-                  <CountdownOverlay
-                    countdownEndsAt={gameState.countdownEndsAt}
-                    onFinished={handleCountdownFinished}
-                  />
-                )}
+                  {/* Вспышка линий */}
+                  {flashWave && (
+                    <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-2xl">
+                      {flashWave.rows.map((r) => (
+                        <div
+                          key={`row-${flashWave.id}-${r}`}
+                          className="bb-flash-row absolute left-0 right-0 rounded-lg"
+                          style={{
+                            top: `${(r / BOARD_SIZE) * 100}%`,
+                            height: `${100 / BOARD_SIZE}%`,
+                            backgroundColor:
+                              activeSpecialStyle?.borderTop ??
+                              BLOCK_COLORS[flashWave.color].topLight,
+                          }}
+                        />
+                      ))}
+                      {flashWave.cols.map((c) => (
+                        <div
+                          key={`col-${flashWave.id}-${c}`}
+                          className="bb-flash-col absolute top-0 bottom-0 rounded-lg"
+                          style={{
+                            left: `${(c / BOARD_SIZE) * 100}%`,
+                            width: `${100 / BOARD_SIZE}%`,
+                            backgroundColor:
+                              activeSpecialStyle?.borderTop ??
+                              BLOCK_COLORS[flashWave.color].topLight,
+                          }}
+                        />
+                      ))}
+                    </div>
+                  )}
 
-                {/* Оверлей «Нет ходов» */}
-                {visualPhase === 'playing' && myStatus === 'eliminated' && (
-                  <div className="absolute inset-0 z-30 flex flex-col items-center justify-center rounded-2xl bg-[#0B0E14]/90 p-6 text-center">
-                    <Skull className="mb-2 h-12 w-12 text-rose-400" />
-                    <h3 className="text-2xl font-black text-white">Нет ходов</h3>
-                    <p className="mt-1 font-mono text-2xl font-black text-amber-300">
-                      {score}
-                    </p>
-                    <p className="mt-2 text-xs font-semibold text-slate-400">
-                      Ждём завершения матча
-                    </p>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Лоток из 3 фигур */}
-            <div className="mt-3 sm:mt-4 grid w-full max-w-105 grid-cols-3 gap-2 sm:gap-2.5 rounded-3xl border border-white/10 bg-[#131824] p-2.5 sm:p-3 shadow-lg">
-              {tray.map((slot, idx) => {
-                if (!slot) {
-                  return <div key={`empty-${idx}`} className="h-22 sm:h-28" />;
-                }
-
-                const isBeingDragged = activeDrag?.slotIndex === idx;
-                const isSelected = selectedSlotIndex === idx && !activeDrag;
-                const canFit = canFitSlots[idx];
-                const maxDim = Math.max(slot.piece.width, slot.piece.height);
-                const previewCellPx =
-                  maxDim >= 5 ? 13 : maxDim === 4 ? 16 : maxDim === 3 ? 19 : 22;
-
-                return (
-                  <button
-                    key={slot.slotKey}
-                    type="button"
-                    onPointerDown={(e) => handleTrayPointerDown(e, idx, slot)}
-                    className={`flex h-22 sm:h-28 items-center justify-center rounded-2xl border touch-none ${
-                      isBeingDragged
-                        ? 'opacity-15 border-transparent'
-                        : !canFit
-                          ? 'opacity-35 border-white/5 bg-[#0B0E14]/50 cursor-not-allowed'
-                          : isSelected
-                            ? 'border-violet-400 bg-violet-500/15 cursor-grab'
-                            : 'border-white/5 bg-[#0B0E14]/65 hover:border-white/20 hover:bg-[#192238] cursor-grab active:cursor-grabbing'
-                    }`}
-                  >
-                    <div
-                      className="grid gap-0.5"
-                      style={{
-                        gridTemplateColumns: `repeat(${slot.piece.width}, ${previewCellPx}px)`,
-                        gridTemplateRows: `repeat(${slot.piece.height}, ${previewCellPx}px)`,
-                      }}
-                    >
-                      {Array.from({
-                        length: slot.piece.height * slot.piece.width,
-                      }).map((_, cellIdx) => {
-                        const r = Math.floor(cellIdx / slot.piece.width);
-                        const c = cellIdx % slot.piece.width;
-                        const filled = slot.piece.cells.some(
-                          ([pr, pc]) => pr === r && pc === c
-                        );
+                  {/* Осколки блоков */}
+                  {particles.length > 0 && (
+                    <div className="pointer-events-none absolute inset-0 overflow-visible">
+                      {particles.map((p) => {
+                        const style: ParticleCssVars = {
+                          left: `${((p.col + 0.5) / BOARD_SIZE) * 100}%`,
+                          top: `${((p.row + 0.5) / BOARD_SIZE) * 100}%`,
+                          background:
+                            activeSpecialStyle?.background ??
+                            BLOCK_COLORS[p.color].fill,
+                          '--dx': `${p.dx}px`,
+                          '--dy': `${p.dy}px`,
+                          '--rot': `${p.rotate}deg`,
+                        };
                         return (
-                          <div key={cellIdx}>
-                            {filled && (
-                              <GlossyBlock
-                                color={slot.piece.color}
-                                specialStyle={activeSpecialStyle}
-                              />
-                            )}
-                          </div>
+                          <div
+                            key={p.id}
+                            className="bb-particle absolute h-3.5 w-3.5 rounded-sm"
+                            style={style}
+                          />
                         );
                       })}
                     </div>
-                  </button>
-                );
-              })}
+                  )}
+
+                  {/* Аркадные вылетающие надписи */}
+                  <AnimatePresence>
+                    {banner && (
+                      <motion.div
+                        key={banner.id}
+                        initial={{ opacity: 0, scale: 0.6, y: 16 }}
+                        animate={{ opacity: 1, scale: 1, y: -12 }}
+                        exit={{ opacity: 0, scale: 1.08, y: -34 }}
+                        transition={{ duration: 0.22, ease: 'easeOut' }}
+                        className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center px-3 text-center"
+                      >
+                        <span
+                          className={`font-display text-4xl sm:text-5xl font-black tracking-tight drop-shadow-[0_4px_12px_rgba(0,0,0,0.85)] ${
+                            banner.accent === 'emerald'
+                              ? 'bg-linear-to-b from-emerald-200 to-emerald-500 bg-clip-text text-transparent'
+                              : banner.accent === 'rose'
+                                ? 'bg-linear-to-b from-amber-200 via-rose-400 to-fuchsia-500 bg-clip-text text-transparent'
+                                : banner.accent === 'gold'
+                                  ? 'bg-linear-to-b from-yellow-200 to-amber-500 bg-clip-text text-transparent'
+                                  : 'bg-linear-to-b from-cyan-200 to-blue-400 bg-clip-text text-transparent'
+                          }`}
+                        >
+                          {banner.title}
+                        </span>
+
+                        {banner.subtitle && (
+                          <span className="mt-1 rounded-full border border-amber-300/50 bg-black/80 px-3 py-0.5 font-display text-xs sm:text-sm font-black text-amber-300">
+                            {banner.subtitle}
+                          </span>
+                        )}
+
+                        <span className="mt-1 font-mono text-xl font-black text-white drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)]">
+                          +{banner.points}
+                        </span>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+
+                  {/* Отсчёт */}
+                  {visualPhase === 'countdown' && (
+                    <CountdownOverlay
+                      countdownEndsAt={gameState.countdownEndsAt}
+                      onFinished={handleCountdownFinished}
+                    />
+                  )}
+
+                  {/* Нет ходов */}
+                  {visualPhase === 'playing' && myStatus === 'eliminated' && (
+                    <div className="absolute inset-0 z-30 flex flex-col items-center justify-center rounded-2xl bg-[#0B0E14]/90 p-6 text-center">
+                      <Skull className="mb-2 h-12 w-12 text-rose-400" />
+                      <h3 className="text-2xl font-black text-white">Нет ходов</h3>
+                      <p className="mt-1 font-mono text-2xl font-black text-amber-300">
+                        {score}
+                      </p>
+                      <p className="mt-2 text-xs font-semibold text-slate-400">
+                        Ждём завершения матча
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Лоток из 3 фигур */}
+              <div className="mt-2.5 sm:mt-3.5 grid w-full grid-cols-3 gap-2 rounded-3xl border border-white/10 bg-[#131824] p-2 sm:p-2.5 shadow-lg">
+                {tray.map((slot, idx) => {
+                  if (!slot) {
+                    return <div key={`empty-${idx}`} className="h-20 sm:h-26" />;
+                  }
+
+                  const isBeingDragged = activeDrag?.slotIndex === idx;
+                  const isSelected = selectedSlotIndex === idx && !activeDrag;
+                  const canFit = canFitSlots[idx];
+                  const maxDim = Math.max(slot.piece.width, slot.piece.height);
+                  const previewCellPx =
+                    maxDim >= 5 ? 12 : maxDim === 4 ? 15 : maxDim === 3 ? 18 : 21;
+
+                  return (
+                    <button
+                      key={slot.slotKey}
+                      type="button"
+                      onPointerDown={(e) => handleTrayPointerDown(e, idx, slot)}
+                      className={`flex h-20 sm:h-26 items-center justify-center rounded-2xl border touch-none ${
+                        isBeingDragged
+                          ? 'opacity-15 border-transparent'
+                          : !canFit
+                            ? 'opacity-35 border-white/5 bg-[#0B0E14]/50 cursor-not-allowed'
+                            : isSelected
+                              ? 'border-violet-400 bg-violet-500/15 cursor-grab'
+                              : 'border-white/5 bg-[#0B0E14]/65 hover:border-white/20 hover:bg-[#192238] cursor-grab active:cursor-grabbing'
+                      }`}
+                    >
+                      <div
+                        className="grid gap-0.5"
+                        style={{
+                          gridTemplateColumns: `repeat(${slot.piece.width}, ${previewCellPx}px)`,
+                          gridTemplateRows: `repeat(${slot.piece.height}, ${previewCellPx}px)`,
+                        }}
+                      >
+                        {Array.from({
+                          length: slot.piece.height * slot.piece.width,
+                        }).map((_, cellIdx) => {
+                          const r = Math.floor(cellIdx / slot.piece.width);
+                          const c = cellIdx % slot.piece.width;
+                          const filled = slot.piece.cells.some(
+                            ([pr, pc]) => pr === r && pc === c
+                          );
+                          return (
+                            <div key={cellIdx}>
+                              {filled && (
+                                <GlossyBlock
+                                  color={slot.piece.color}
+                                  specialStyle={activeSpecialStyle}
+                                />
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </section>
 
-          {/* Правая колонка с живыми мини-досками */}
-          <aside className="lg:col-span-5 xl:col-span-5 flex flex-col">
-            <div className="rounded-3xl border border-white/10 bg-[#131824] p-4 sm:p-5 shadow-lg">
-              <div className="mb-3.5 flex items-center justify-between">
+          {/* Правая колонка с мини-досками (только на десктопе, чтобы не создавать скролл на мобилках) */}
+          <aside className="hidden lg:flex lg:col-span-5 flex-col max-h-full min-h-0">
+            <div className="flex min-h-0 flex-col rounded-3xl border border-white/10 bg-[#131824] p-5 shadow-lg">
+              <div className="mb-3.5 flex shrink-0 items-center justify-between">
                 <h2 className="text-base font-extrabold text-white">Соперники</h2>
                 <span className="rounded-full bg-white/5 px-2.5 py-0.5 text-xs font-bold text-slate-300">
                   {leaderboard.length}
                 </span>
               </div>
 
-              <div className="space-y-2.5">
+              <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto overscroll-contain pr-1">
                 {leaderboard.map((entry, idx) => {
                   const isMe = entry.player.uid === currentUid;
                   const isEliminated = entry.status === 'eliminated';
@@ -1801,13 +1778,13 @@ export function BlockBlastGame({
                   return (
                     <div
                       key={entry.player.uid}
-                      className={`flex items-center justify-between gap-3 rounded-2xl border p-2.5 sm:p-3 ${
+                      className={`flex items-center justify-between gap-3 rounded-2xl border p-3 ${
                         isMe
                           ? 'border-violet-500/45 bg-violet-500/10'
                           : 'border-white/10 bg-[#0B0E14]/80'
                       }`}
                     >
-                      <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+                      <div className="flex items-center gap-3 min-w-0">
                         <span
                           className={`w-5 text-center font-mono text-sm font-black ${
                             idx === 0 ? 'text-amber-300' : 'text-slate-500'
@@ -1877,7 +1854,7 @@ export function BlockBlastGame({
         </main>
       )}
 
-      {/* Плавающая фигура на GPU-слое (двигается через ref без ре-рендеров) */}
+      {/* Плавающая фигура на GPU-слое */}
       {activeDrag && (
         <div
           ref={dragOverlayRef}

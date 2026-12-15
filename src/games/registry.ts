@@ -1,11 +1,5 @@
 import type { ComponentType } from 'react';
-import {
-  LayoutGrid,
-  Pencil,
-  ShieldAlert,
-  Zap,
-  type LucideIcon,
-} from 'lucide-react';
+import { LayoutGrid, Zap, type LucideIcon } from 'lucide-react';
 import type { GameComponentProps, RoomPlayer } from '../types/platform';
 import { BlockBlastGame } from './block-blast/BlockBlastGame';
 import { createInitialBlockBlastState } from './block-blast/sync';
@@ -45,7 +39,7 @@ export const GAMES_REGISTRY: GameModule[] = [
   {
     id: 'block-blast',
     title: 'Block Blast',
-    subtitle: 'Соревновательная головоломка 8×8',
+    subtitle: 'Головоломка 8×8',
     description:
       'Устанавливай фигуры, выбивай серии комбо и обгоняй соперников на одинаковом потоке блоков.',
     minPlayers: 2,
@@ -58,8 +52,8 @@ export const GAMES_REGISTRY: GameModule[] = [
     icon: LayoutGrid,
     defaultMode: 'timer-180',
     modes: [
-      { id: 'timer-180', label: 'Таймер 3 мин' },
-      { id: 'timer-120', label: 'Блиц 2 мин' },
+      { id: 'timer-180', label: '3 мин' },
+      { id: 'timer-120', label: '2 мин' },
       { id: 'survival', label: 'До поражения' },
     ],
     createInitialState: createInitialBlockBlastState,
@@ -67,50 +61,20 @@ export const GAMES_REGISTRY: GameModule[] = [
   },
   {
     id: 'reaction-duel',
-    title: 'Реакция: Дуэль',
-    subtitle: 'Проверка скорости в реальном времени',
+    title: 'Реакция',
+    subtitle: 'Дуэль на скорость',
     description:
-      'Три раунда на чистые рефлексы. Дождись зелёного сигнала и кликни быстрее соперников — фальстарт сжигает очки!',
+      'Три раунда на чистые рефлексы. Дождись зелёного сигнала и кликни быстрее соперников.',
     minPlayers: 2,
     maxPlayers: 8,
-    durationLabel: '~3 мин',
-    tags: ['Реакция', 'Аркада'],
+    durationLabel: '~2 мин',
+    tags: ['Реакция'],
     status: 'available',
     gradientFrom: '#7C3AED',
     gradientTo: '#06B6D4',
     icon: Zap,
     createInitialState: createInitialReactionState,
     component: ReactionDuelGame,
-  },
-  {
-    id: 'bunker',
-    title: 'Бункер',
-    subtitle: 'Дискуссионная игра на выживание',
-    description:
-      'Катаклизм уже наступил, а мест в убежище меньше, чем игроков. Убеди компанию, что именно твои навыки спасут человечество.',
-    minPlayers: 4,
-    maxPlayers: 12,
-    durationLabel: '~20 мин',
-    tags: ['Дебаты', 'Ролевая'],
-    status: 'coming_soon',
-    gradientFrom: '#EA580C',
-    gradientTo: '#7F1D1D',
-    icon: ShieldAlert,
-  },
-  {
-    id: 'broken-phone',
-    title: 'Сломанный телефон',
-    subtitle: 'Рисуй и угадывай по цепочке',
-    description:
-      'Придумай безумную фразу, передай её следующему игроку на рисунок и посмотри в финале, во что превратилась исходная идея.',
-    minPlayers: 3,
-    maxPlayers: 10,
-    durationLabel: '~10 мин',
-    tags: ['Рисование', 'Юмор'],
-    status: 'coming_soon',
-    gradientFrom: '#DB2777',
-    gradientTo: '#4C1D95',
-    icon: Pencil,
   },
 ];
 
