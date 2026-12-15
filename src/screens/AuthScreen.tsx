@@ -47,7 +47,7 @@ export function AuthScreen({
   };
 
   return (
-    <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-arcade-glow px-4 py-10">
+    <div className="relative flex min-h-dvh items-center justify-center overflow-hidden bg-arcade-glow px-4 py-10">
       <div className="pointer-events-none absolute inset-0 bg-arcade-grid opacity-60" />
 
       <motion.div
@@ -64,7 +64,7 @@ export function AuthScreen({
           <h1 className="text-3xl font-black tracking-tight text-white">
             NEKO
             <span className="bg-linear-to-r from-violet-400 to-cyan-400 bg-clip-text text-transparent">
-              playing
+              verse
             </span>
           </h1>
         </div>
@@ -89,7 +89,7 @@ export function AuthScreen({
         {/* Карточка входа */}
         <form
           onSubmit={handleSubmit}
-          className="rounded-3xl border border-white/10 bg-[#131824]/95 p-6 shadow-[0_24px_80px_-20px_rgba(0,0,0,0.8)] backdrop-blur-xl"
+          className="rounded-3xl border border-white/10 bg-[#131824]/95 p-6 shadow-[0_24px_80px_-20px_rgba(0,0,0,0.8)]"
         >
           <div className="mb-6 flex flex-col sm:flex-row items-center gap-5 rounded-2xl border border-white/10 bg-[#0B0E14]/80 p-4">
             <div className="relative">

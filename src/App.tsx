@@ -29,11 +29,14 @@ import {
   updateRoomGameMode,
 } from './services/roomService';
 
-const PROFILE_STORAGE_KEY = 'nekoplaying_profile';
+const PROFILE_STORAGE_KEY = 'nekoverse_profile';
+const LEGACY_PROFILE_STORAGE_KEY = 'nekoplaying_profile';
 
 function loadSavedProfile(): PlayerProfile | null {
   try {
-    const raw = localStorage.getItem(PROFILE_STORAGE_KEY);
+    const raw =
+      localStorage.getItem(PROFILE_STORAGE_KEY) ??
+      localStorage.getItem(LEGACY_PROFILE_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<PlayerProfile>;
     if (typeof parsed.name !== 'string' || parsed.name.trim().length < 2) {
@@ -335,13 +338,13 @@ function PlatformApp() {
 
   if (isInitializing) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-arcade-glow px-4">
+      <div className="flex min-h-dvh flex-col items-center justify-center gap-4 bg-arcade-glow px-4">
         <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-linear-to-br from-violet-600 to-cyan-500 shadow-lg shadow-violet-600/30">
           <Gamepad2 className="h-8 w-8 text-white" />
         </div>
         <div className="flex items-center gap-2.5 text-sm font-semibold text-slate-300">
           <Loader2 className="h-4 w-4 animate-spin text-violet-400" />
-          <span>Подключаемся к серверам NEKOplaying...</span>
+          <span>Подключаемся к серверам NEKOverse...</span>
         </div>
       </div>
     );
@@ -349,7 +352,7 @@ function PlatformApp() {
 
   if (authError || !uid) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-arcade-glow px-4">
+      <div className="flex min-h-dvh items-center justify-center bg-arcade-glow px-4">
         <div className="w-full max-w-md rounded-3xl border border-rose-500/30 bg-[#131824] p-6 text-center shadow-2xl">
           <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-500/15 text-rose-400">
             <AlertTriangle className="h-6 w-6" />

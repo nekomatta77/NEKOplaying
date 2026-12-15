@@ -15,6 +15,7 @@
     font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     overscroll-behavior: none;
     -webkit-tap-highlight-color: transparent;
+    -webkit-touch-callout: none;
   }
 
   #root {
@@ -48,6 +49,82 @@
   background-image:
     linear-gradient(to right, rgba(255, 255, 255, 0.025) 1px, transparent 1px),
     linear-gradient(to bottom, rgba(255, 255, 255, 0.025) 1px, transparent 1px);
+}
+
+/* GPU-анимации для Block Blast (плавные 60/120 FPS на iOS Safari) */
+.bb-cell {
+  contain: layout style paint;
+}
+
+@keyframes bb-burst {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--dx, 0px), var(--dy, 0px), 0) scale(0.22) rotate(var(--rot, 120deg));
+  }
+}
+
+.bb-particle {
+  will-change: transform, opacity;
+  animation: bb-burst 480ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes bb-flash-y {
+  0% {
+    opacity: 0.92;
+    transform: scaleY(1.1);
+  }
+  100% {
+    opacity: 0;
+    transform: scaleY(0.35);
+  }
+}
+
+@keyframes bb-flash-x {
+  0% {
+    opacity: 0.92;
+    transform: scaleX(1.1);
+  }
+  100% {
+    opacity: 0;
+    transform: scaleX(0.35);
+  }
+}
+
+.bb-flash-row {
+  will-change: transform, opacity;
+  animation: bb-flash-y 320ms ease-out forwards;
+}
+
+.bb-flash-col {
+  will-change: transform, opacity;
+  animation: bb-flash-x 320ms ease-out forwards;
+}
+
+@keyframes bb-shake {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  20% {
+    transform: translate3d(-4px, 2px, 0);
+  }
+  40% {
+    transform: translate3d(4px, -2px, 0);
+  }
+  65% {
+    transform: translate3d(-2px, 1px, 0);
+  }
+  85% {
+    transform: translate3d(2px, 0, 0);
+  }
+}
+
+.bb-board-shake {
+  animation: bb-shake 220ms ease-out;
 }
 
 /* Кастомный тёмный скроллбар */

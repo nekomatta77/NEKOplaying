@@ -14,7 +14,7 @@ const firebaseConfig = {
 
 if (!firebaseConfig.apiKey || !firebaseConfig.databaseURL) {
   console.error(
-    '[NEKOplaying] Не найдены переменные окружения Firebase. Проверь файл .env.local и настройки Vercel.'
+    '[NEKOverse] Не найдены переменные окружения Firebase. Проверь файл .env.local и настройки Vercel.'
   );
 }
 

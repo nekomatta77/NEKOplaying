@@ -95,7 +95,7 @@ export function LobbyScreen({
 
       <div className="relative z-10 mx-auto max-w-4xl px-4 sm:px-6 pt-5">
         {/* Верхняя панель */}
-        <header className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-white/10 bg-[#131824]/90 px-4 sm:px-5 py-3.5 shadow-xl backdrop-blur-xl">
+        <header className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-white/10 bg-[#131824]/95 px-4 sm:px-5 py-3.5 shadow-xl">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-linear-to-br from-violet-600 to-cyan-500 shadow-lg shadow-violet-600/30">
               <Gamepad2 className="h-5 w-5 text-white" />
@@ -103,7 +103,7 @@ export function LobbyScreen({
             <span className="font-display text-xl font-black tracking-tight text-white">
               NEKO
               <span className="bg-linear-to-r from-violet-400 to-cyan-400 bg-clip-text text-transparent">
-                playing
+                verse
               </span>
             </span>
           </div>
@@ -223,7 +223,6 @@ export function LobbyScreen({
                 return (
                   <motion.div
                     key={room.code}
-                    layout
                     initial={{ opacity: 0, scale: 0.97 }}
                     animate={{ opacity: 1, scale: 1 }}
                     className="rounded-2xl border border-white/10 bg-[#0B0E14]/80 p-4 transition hover:border-white/20"
