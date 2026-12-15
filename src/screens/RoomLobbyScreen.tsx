@@ -9,7 +9,6 @@ import {
   Lock,
   LogOut,
   Play,
-  Sparkles,
   UserPlus,
   Users,
 } from 'lucide-react';
@@ -45,6 +44,7 @@ export function RoomLobbyScreen({
   const [isTogglingReady, setIsTogglingReady] = useState(false);
 
   const gameMeta = getGameById(room.gameId);
+  const GameIcon = gameMeta?.icon;
   const players = getSortedPlayers(room);
   const currentPlayer = players.find((p) => p.uid === currentUid);
 
@@ -65,12 +65,12 @@ export function RoomLobbyScreen({
   };
 
   const handleCopyCode = () => {
-    void copyToClipboard(room.code, `Код комнаты ${room.code} скопирован!`);
+    void copyToClipboard(room.code, `Код комнаты ${room.code} скопирован`);
   };
 
   const handleCopyLink = () => {
     const url = `${window.location.origin}${window.location.pathname}?room=${room.code}`;
-    void copyToClipboard(url, 'Ссылка-приглашение скопирована!');
+    void copyToClipboard(url, 'Ссылка-приглашение скопирована');
   };
 
   const handleReadyClick = async () => {
@@ -104,14 +104,14 @@ export function RoomLobbyScreen({
   let startHint = '';
   if (!enoughPlayers) {
     const need = minPlayers - players.length;
-    startHint = `Нужно ещё ${need} ${need === 1 ? 'игрок' : 'игрока'} для старта`;
+    startHint = `Нужно ещё ${need} ${need === 1 ? 'игрок' : 'игрока'}`;
   } else if (!allReady) {
-    startHint = 'Ждём, пока все игроки нажмут «Готов»';
+    startHint = 'Ждём готовность всех игроков';
   }
 
   return (
     <div className="relative min-h-screen bg-arcade-glow pb-12">
-      <div className="pointer-events-none fixed inset-0 bg-arcade-grid opacity-60" />
+      <div className="pointer-events-none fixed inset-0 bg-arcade-grid opacity-55" />
 
       <div className="relative z-10 mx-auto max-w-5xl px-4 sm:px-6 pt-6">
         {/* Шапка комнаты */}
@@ -124,7 +124,7 @@ export function RoomLobbyScreen({
             <div>
               <div className="mb-2 flex flex-wrap items-center gap-2">
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-violet-500/15 px-3 py-1 text-xs font-bold text-violet-300 border border-violet-500/30">
-                  <Sparkles className="h-3.5 w-3.5" />
+                  {GameIcon && <GameIcon className="h-3.5 w-3.5" />}
                   {gameMeta?.title ?? room.gameId}
                 </span>
 
@@ -143,7 +143,7 @@ export function RoomLobbyScreen({
                   ) : (
                     <>
                       <Lock className="h-3.5 w-3.5" />
-                      Только по коду
+                      По коду
                     </>
                   )}
                 </span>
@@ -152,16 +152,13 @@ export function RoomLobbyScreen({
               <h1 className="text-2xl sm:text-3xl font-black text-white">
                 {room.name}
               </h1>
-              <p className="mt-1 text-sm text-slate-400">
-                Отправьте код или ссылку друзьям, чтобы начать игру вместе
-              </p>
             </div>
 
             {/* Код комнаты и кнопки копирования */}
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 rounded-2xl border border-white/10 bg-[#0B0E14]/90 p-3.5">
               <div className="px-2 text-center sm:text-left">
                 <span className="block text-[10px] font-bold uppercase tracking-widest text-slate-500">
-                  Код комнаты
+                  Код
                 </span>
                 <span className="font-mono text-3xl font-black tracking-[0.22em] text-cyan-300">
                   {room.code}
@@ -195,7 +192,7 @@ export function RoomLobbyScreen({
           <div className="mb-4 flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Users className="h-5 w-5 text-cyan-400" />
-              <h2 className="text-lg font-extrabold text-white">Игроки в комнате</h2>
+              <h2 className="text-lg font-extrabold text-white">Игроки</h2>
             </div>
             <span className="rounded-xl bg-white/5 px-3 py-1 text-xs font-bold text-slate-300">
               {players.length} / {room.maxPlayers}
@@ -224,10 +221,10 @@ export function RoomLobbyScreen({
                     <Avatar avatarId={player.avatar} size="md" />
                     {playerIsHost && (
                       <span
-                        title="Хост комнаты"
+                        title="Хост"
                         className="absolute -right-1.5 -top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-amber-400 text-slate-950 shadow-md"
                       >
-                        <Crown className="h-3.5 w-3.5 stroke-[2.5]" />
+                        <Crown className="h-3.5 w-3.5" strokeWidth={2.5} />
                       </span>
                     )}
                   </div>
@@ -247,11 +244,11 @@ export function RoomLobbyScreen({
                     <div className="mt-1">
                       {playerIsHost ? (
                         <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-300">
-                          Хост комнаты
+                          Хост
                         </span>
                       ) : readyState ? (
                         <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-400">
-                          <Check className="h-3.5 w-3.5 stroke-[3]" />
+                          <Check className="h-3.5 w-3.5 stroke-3" />
                           Готов
                         </span>
                       ) : (
@@ -269,10 +266,10 @@ export function RoomLobbyScreen({
             {Array.from({ length: emptySlotsCount }).map((_, idx) => (
               <div
                 key={`slot-${idx}`}
-                className="flex items-center justify-center gap-2 rounded-2xl border border-dashed border-white/10 bg-[#0B0E14]/35 p-3.5 text-slate-600 min-h-[78px]"
+                className="flex items-center justify-center gap-2 rounded-2xl border border-dashed border-white/10 bg-[#0B0E14]/35 p-3.5 text-slate-600 min-h-20"
               >
                 <UserPlus className="h-4 w-4" />
-                <span className="text-xs font-semibold">Свободный слот</span>
+                <span className="text-xs font-semibold">Свободно</span>
               </div>
             ))}
           </div>
@@ -287,7 +284,7 @@ export function RoomLobbyScreen({
               loading={isLeaving}
               onClick={() => void handleLeaveClick()}
             >
-              Выйти в лобби
+              Выйти
             </ArcadeButton>
 
             {isHost && (
@@ -302,7 +299,7 @@ export function RoomLobbyScreen({
                 }
                 onClick={() => void onTogglePrivacy()}
               >
-                {room.isPublic ? 'Скрыть из списка' : 'Сделать открытой'}
+                {room.isPublic ? 'Скрыть комнату' : 'Открыть комнату'}
               </ArcadeButton>
             )}
           </div>
@@ -331,10 +328,10 @@ export function RoomLobbyScreen({
                 variant={currentPlayer?.isReady ? 'slate' : 'emerald'}
                 size="lg"
                 loading={isTogglingReady}
-                leftIcon={<Check className="h-5 w-5 stroke-[2.5]" />}
+                leftIcon={<Check className="h-5 w-5" strokeWidth={2.5} />}
                 onClick={() => void handleReadyClick()}
               >
-                {currentPlayer?.isReady ? 'Отменить готовность' : 'Я готов!'}
+                {currentPlayer?.isReady ? 'Отменить готовность' : 'Готов'}
               </ArcadeButton>
             )}
           </div>

@@ -1,47 +1,49 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Globe, Lock, Sparkles, Users, X } from 'lucide-react';
+import { Check, Globe, Lock, Users, X } from 'lucide-react';
+import { GAMES_REGISTRY } from '../../games/registry';
 import { ArcadeButton } from '../ui/ArcadeButton';
-
-export interface CreateRoomGameOption {
-  id: string;
-  title: string;
-  minPlayers: number;
-  maxPlayers: number;
-}
 
 interface CreateRoomModalProps {
   isOpen: boolean;
-  game: CreateRoomGameOption | null;
   defaultHostName: string;
   isSubmitting: boolean;
   onClose: () => void;
   onSubmit: (payload: {
+    gameId: string;
     name: string;
     isPublic: boolean;
     maxPlayers: number;
+    minPlayers: number;
   }) => Promise<void> | void;
 }
 
 export function CreateRoomModal({
   isOpen,
-  game,
   defaultHostName,
   isSubmitting,
   onClose,
   onSubmit,
 }: CreateRoomModalProps) {
+  const defaultGame =
+    GAMES_REGISTRY.find((g) => g.status === 'available') ?? GAMES_REGISTRY[0];
+
+  const [selectedGameId, setSelectedGameId] = useState(defaultGame.id);
   const [roomName, setRoomName] = useState('');
   const [isPublic, setIsPublic] = useState(true);
-  const [maxPlayers, setMaxPlayers] = useState(8);
+  const [maxPlayers, setMaxPlayers] = useState(defaultGame.maxPlayers);
+
+  const selectedGame =
+    GAMES_REGISTRY.find((g) => g.id === selectedGameId) ?? defaultGame;
 
   useEffect(() => {
-    if (isOpen && game) {
+    if (isOpen) {
+      setSelectedGameId(defaultGame.id);
       setRoomName(`Комната ${defaultHostName}`);
       setIsPublic(true);
-      setMaxPlayers(game.maxPlayers);
+      setMaxPlayers(defaultGame.maxPlayers);
     }
-  }, [isOpen, game, defaultHostName]);
+  }, [isOpen, defaultGame.id, defaultGame.maxPlayers, defaultHostName]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -54,19 +56,28 @@ export function CreateRoomModal({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, isSubmitting, onClose]);
 
+  const handleSelectGame = (gameId: string) => {
+    const target = GAMES_REGISTRY.find((g) => g.id === gameId);
+    if (!target || target.status !== 'available') return;
+    setSelectedGameId(target.id);
+    setMaxPlayers(target.maxPlayers);
+  };
+
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
-    if (!game || isSubmitting) return;
+    if (isSubmitting || selectedGame.status !== 'available') return;
     void onSubmit({
+      gameId: selectedGame.id,
       name: roomName.trim() || `Комната ${defaultHostName}`,
       isPublic,
       maxPlayers,
+      minPlayers: selectedGame.minPlayers,
     });
   };
 
   return (
     <AnimatePresence>
-      {isOpen && game && (
+      {isOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <motion.div
             initial={{ opacity: 0 }}
@@ -77,20 +88,14 @@ export function CreateRoomModal({
           />
 
           <motion.div
-            initial={{ opacity: 0, scale: 0.94, y: 14 }}
+            initial={{ opacity: 0, scale: 0.95, y: 12 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.94, y: 14 }}
-            transition={{ duration: 0.18 }}
+            exit={{ opacity: 0, scale: 0.95, y: 12 }}
+            transition={{ duration: 0.16 }}
             className="relative z-10 w-full max-w-md rounded-3xl border border-white/10 bg-[#131824] p-6 shadow-2xl"
           >
-            <div className="mb-5 flex items-start justify-between gap-4">
-              <div>
-                <div className="mb-1 inline-flex items-center gap-1.5 rounded-full bg-violet-500/15 px-2.5 py-0.5 text-xs font-semibold text-violet-300">
-                  <Sparkles className="h-3.5 w-3.5" />
-                  <span>{game.title}</span>
-                </div>
-                <h2 className="text-xl font-extrabold text-white">Создать комнату</h2>
-              </div>
+            <div className="mb-5 flex items-center justify-between">
+              <h2 className="text-xl font-extrabold text-white">Создать игру</h2>
 
               <button
                 type="button"
@@ -104,6 +109,60 @@ export function CreateRoomModal({
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-5">
+              {/* Выбор игры */}
+              <div>
+                <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400">
+                  Игра
+                </label>
+                <div className="space-y-2">
+                  {GAMES_REGISTRY.map((game) => {
+                    const Icon = game.icon;
+                    const isAvailable = game.status === 'available';
+                    const isSelected = selectedGame.id === game.id;
+
+                    return (
+                      <button
+                        key={game.id}
+                        type="button"
+                        disabled={!isAvailable}
+                        onClick={() => handleSelectGame(game.id)}
+                        className={`flex w-full items-center justify-between gap-3 rounded-2xl border p-3 text-left transition ${
+                          !isAvailable
+                            ? 'border-white/5 bg-[#0B0E14]/40 opacity-50 cursor-not-allowed'
+                            : isSelected
+                              ? 'border-violet-500/70 bg-violet-500/12 text-white cursor-pointer'
+                              : 'border-white/10 bg-[#0B0E14]/70 text-slate-300 hover:border-white/20 cursor-pointer'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div
+                            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white"
+                            style={{
+                              backgroundImage: `linear-gradient(135deg, ${game.gradientFrom}, ${game.gradientTo})`,
+                            }}
+                          >
+                            <Icon className="h-5 w-5" />
+                          </div>
+                          <span className="truncate text-sm font-bold text-white">
+                            {game.title}
+                          </span>
+                        </div>
+
+                        {!isAvailable ? (
+                          <span className="shrink-0 rounded-lg bg-white/5 px-2 py-0.5 text-[11px] font-semibold text-slate-400">
+                            Скоро
+                          </span>
+                        ) : isSelected ? (
+                          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-violet-500 text-white">
+                            <Check className="h-3.5 w-3.5 stroke-3" />
+                          </span>
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               {/* Название комнаты */}
               <div>
                 <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400">
@@ -115,46 +174,44 @@ export function CreateRoomModal({
                   value={roomName}
                   onChange={(e) => setRoomName(e.target.value)}
                   placeholder={`Комната ${defaultHostName}`}
-                  className="w-full rounded-xl border border-white/10 bg-[#0B0E14] px-4 py-3 text-sm font-medium text-white outline-none transition focus:border-violet-500 focus:ring-2 focus:ring-violet-500/25"
+                  className="w-full rounded-xl border border-white/10 bg-[#0B0E14] px-4 py-2.5 text-sm font-medium text-white outline-none transition focus:border-violet-500 focus:ring-2 focus:ring-violet-500/25"
                 />
               </div>
 
               {/* Приватность */}
               <div>
                 <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Доступ в комнату
+                  Доступ
                 </label>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-2 gap-2.5">
                   <button
                     type="button"
                     onClick={() => setIsPublic(true)}
-                    className={`flex flex-col items-start gap-1 rounded-2xl border p-3.5 text-left transition cursor-pointer ${
+                    className={`flex items-center justify-center gap-2 rounded-xl border py-2.5 text-sm font-bold transition cursor-pointer ${
                       isPublic
-                        ? 'border-emerald-500/60 bg-emerald-500/10 text-white'
+                        ? 'border-emerald-500/60 bg-emerald-500/12 text-white'
                         : 'border-white/10 bg-[#0B0E14]/70 text-slate-400 hover:border-white/20'
                     }`}
                   >
                     <Globe
-                      className={`h-5 w-5 ${isPublic ? 'text-emerald-400' : 'text-slate-500'}`}
+                      className={`h-4 w-4 ${isPublic ? 'text-emerald-400' : 'text-slate-500'}`}
                     />
-                    <span className="text-sm font-bold">Открытая</span>
-                    <span className="text-xs text-slate-400">Видна всем в лобби</span>
+                    <span>Открытая</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => setIsPublic(false)}
-                    className={`flex flex-col items-start gap-1 rounded-2xl border p-3.5 text-left transition cursor-pointer ${
+                    className={`flex items-center justify-center gap-2 rounded-xl border py-2.5 text-sm font-bold transition cursor-pointer ${
                       !isPublic
-                        ? 'border-violet-500/60 bg-violet-500/10 text-white'
+                        ? 'border-violet-500/60 bg-violet-500/12 text-white'
                         : 'border-white/10 bg-[#0B0E14]/70 text-slate-400 hover:border-white/20'
                     }`}
                   >
                     <Lock
-                      className={`h-5 w-5 ${!isPublic ? 'text-violet-400' : 'text-slate-500'}`}
+                      className={`h-4 w-4 ${!isPublic ? 'text-violet-400' : 'text-slate-500'}`}
                     />
-                    <span className="text-sm font-bold">По коду</span>
-                    <span className="text-xs text-slate-400">Только для друзей</span>
+                    <span>По коду</span>
                   </button>
                 </div>
               </div>
@@ -165,23 +222,19 @@ export function CreateRoomModal({
                   <label className="text-xs font-semibold uppercase tracking-wider text-slate-400">
                     Максимум игроков
                   </label>
-                  <span className="inline-flex items-center gap-1 rounded-lg bg-white/5 px-2.5 py-1 text-sm font-bold text-white">
+                  <span className="inline-flex items-center gap-1 rounded-lg bg-white/5 px-2.5 py-0.5 text-sm font-bold text-white">
                     <Users className="h-3.5 w-3.5 text-cyan-400" />
                     {maxPlayers}
                   </span>
                 </div>
                 <input
                   type="range"
-                  min={game.minPlayers}
-                  max={game.maxPlayers}
+                  min={selectedGame.minPlayers}
+                  max={selectedGame.maxPlayers}
                   value={maxPlayers}
                   onChange={(e) => setMaxPlayers(Number(e.target.value))}
                   className="w-full accent-violet-500 cursor-pointer"
                 />
-                <div className="mt-1 flex justify-between text-xs text-slate-500">
-                  <span>Мин: {game.minPlayers}</span>
-                  <span>Макс: {game.maxPlayers}</span>
-                </div>
               </div>
 
               <div className="flex gap-3 pt-1">
