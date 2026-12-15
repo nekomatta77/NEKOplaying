@@ -38,6 +38,8 @@ export interface PlayerBoardSnapshot {
   usedSlots: string;
   status: PlayerMatchStatus;
   boardCompact: string;
+  activeStyleId: string | null;
+  allClearCount: number;
   updatedAt: number;
 }
 

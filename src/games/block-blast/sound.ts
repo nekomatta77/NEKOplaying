@@ -15,18 +15,24 @@ function ensureAudio(): { ctx: AudioContext; out: GainNode } | null {
 
     audioCtx = new Ctor();
 
-    // Мастер-компрессор + выход для плотного аркадного звука без перегруза
+    // Тёплый мастер-тракт: мягкий high-shelf, чтобы звук никогда не резал слух на динамиках телефона
+    const warmth = audioCtx.createBiquadFilter();
+    warmth.type = 'highshelf';
+    warmth.frequency.value = 3800;
+    warmth.gain.value = -3;
+
     const compressor = audioCtx.createDynamicsCompressor();
-    compressor.threshold.value = -14;
-    compressor.knee.value = 18;
-    compressor.ratio.value = 6;
+    compressor.threshold.value = -16;
+    compressor.knee.value = 20;
+    compressor.ratio.value = 4.5;
     compressor.attack.value = 0.004;
-    compressor.release.value = 0.14;
+    compressor.release.value = 0.16;
 
     masterBus = audioCtx.createGain();
-    masterBus.gain.value = 0.85;
+    masterBus.gain.value = 0.88;
 
-    masterBus.connect(compressor);
+    masterBus.connect(warmth);
+    warmth.connect(compressor);
     compressor.connect(audioCtx.destination);
   }
 
@@ -42,7 +48,7 @@ function getNoiseBuffer(ctx: AudioContext): AudioBuffer {
   if (noiseBuffer && noiseBuffer.sampleRate === ctx.sampleRate) {
     return noiseBuffer;
   }
-  const length = Math.floor(ctx.sampleRate * 0.4);
+  const length = Math.floor(ctx.sampleRate * 0.35);
   const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
   const data = buffer.getChannelData(0);
   for (let i = 0; i < length; i += 1) {
@@ -61,9 +67,9 @@ export function isBlockBlastMuted(): boolean {
 }
 
 /**
- * Саб-басовый удар (физическая «тяжесть» блока и взрыва линий).
+ * Бархатистый ударный корпус (резонансный деревянно-акриловый «тук» из Block Blast).
  */
-function triggerSubPunch(
+function playWoodBody(
   ctx: AudioContext,
   out: GainNode,
   startFreq: number,
@@ -78,10 +84,10 @@ function triggerSubPunch(
 
   osc.type = 'sine';
   osc.frequency.setValueAtTime(startFreq, now);
-  osc.frequency.exponentialRampToValueAtTime(Math.max(24, endFreq), now + duration);
+  osc.frequency.exponentialRampToValueAtTime(Math.max(32, endFreq), now + duration);
 
   gain.gain.setValueAtTime(0.0001, now);
-  gain.gain.linearRampToValueAtTime(volume, now + 0.008);
+  gain.gain.linearRampToValueAtTime(volume, now + 0.005);
   gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
 
   osc.connect(gain);
@@ -92,15 +98,78 @@ function triggerSubPunch(
 }
 
 /**
- * Фильтрованный шумовой транзиент (тактильный щелчок / всплеск энергии).
+ * Фирменная глянцевая маримба / калимба: мягкая атака + хрустальный обертон без визга.
  */
-function triggerNoiseBurst(
+function playMarimbaNote(
   ctx: AudioContext,
   out: GainNode,
-  filterType: BiquadFilterType,
-  startFreq: number,
-  endFreq: number,
-  q: number,
+  freq: number,
+  duration: number,
+  volume: number,
+  delay = 0
+): void {
+  const now = ctx.currentTime + delay;
+
+  const lp = ctx.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.Q.value = 0.9;
+  lp.frequency.setValueAtTime(Math.min(4400, freq * 4.5), now);
+  lp.frequency.exponentialRampToValueAtTime(Math.max(420, freq * 1.3), now + duration);
+
+  const env = ctx.createGain();
+  env.gain.setValueAtTime(0.0001, now);
+  env.gain.linearRampToValueAtTime(volume, now + 0.007);
+  env.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+  // Основная нота (чистый синус — идеально ложится на слух как в мобильной аркаде)
+  const fundamental = ctx.createOscillator();
+  fundamental.type = 'sine';
+  fundamental.frequency.setValueAtTime(freq, now);
+
+  // Второй мягкий голос для живого объёма
+  const chorus = ctx.createOscillator();
+  chorus.type = 'triangle';
+  chorus.frequency.setValueAtTime(freq * 1.0025, now);
+
+  const chorusGain = ctx.createGain();
+  chorusGain.gain.setValueAtTime(0.28, now);
+  chorusGain.gain.exponentialRampToValueAtTime(0.02, now + duration * 0.65);
+
+  // Четвёртый обертон (эффект удара молоточка по деревянной пластинке маримбы)
+  const mallet = ctx.createOscillator();
+  mallet.type = 'sine';
+  mallet.frequency.setValueAtTime(freq * 3.98, now);
+
+  const malletGain = ctx.createGain();
+  malletGain.gain.setValueAtTime(0.14, now);
+  malletGain.gain.exponentialRampToValueAtTime(0.0001, now + Math.min(0.065, duration * 0.35));
+
+  fundamental.connect(lp);
+  chorus.connect(chorusGain);
+  chorusGain.connect(lp);
+  mallet.connect(malletGain);
+  malletGain.connect(lp);
+
+  lp.connect(env);
+  env.connect(out);
+
+  fundamental.start(now);
+  chorus.start(now);
+  mallet.start(now);
+
+  fundamental.stop(now + duration + 0.03);
+  chorus.stop(now + duration + 0.03);
+  mallet.stop(now + duration + 0.03);
+}
+
+/**
+ * Короткий бархатный «шёпот»/щелчок поверхности (без грязи).
+ */
+function playSoftTapNoise(
+  ctx: AudioContext,
+  out: GainNode,
+  freqStart: number,
+  freqEnd: number,
   duration: number,
   volume: number,
   delay = 0
@@ -110,17 +179,14 @@ function triggerNoiseBurst(
   src.buffer = getNoiseBuffer(ctx);
 
   const filter = ctx.createBiquadFilter();
-  filter.type = filterType;
-  filter.Q.value = q;
-  filter.frequency.setValueAtTime(startFreq, now);
-  filter.frequency.exponentialRampToValueAtTime(
-    Math.max(80, endFreq),
-    now + duration
-  );
+  filter.type = 'bandpass';
+  filter.Q.value = 1.6;
+  filter.frequency.setValueAtTime(freqStart, now);
+  filter.frequency.exponentialRampToValueAtTime(Math.max(150, freqEnd), now + duration);
 
   const gain = ctx.createGain();
   gain.gain.setValueAtTime(0.0001, now);
-  gain.gain.linearRampToValueAtTime(volume, now + 0.006);
+  gain.gain.linearRampToValueAtTime(volume, now + 0.004);
   gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
 
   src.connect(filter);
@@ -131,128 +197,53 @@ function triggerNoiseBurst(
   src.stop(now + duration + 0.02);
 }
 
-/**
- * Тёплый многослойный музыкальный плак (маримба / глянцевый синт с фильтром).
- */
-function triggerWarmPluck(
-  ctx: AudioContext,
-  out: GainNode,
-  freq: number,
-  duration: number,
-  volume: number,
-  delay = 0
-): void {
-  const now = ctx.currentTime + delay;
-
-  const filter = ctx.createBiquadFilter();
-  filter.type = 'lowpass';
-  filter.Q.value = 1.6;
-  filter.frequency.setValueAtTime(Math.min(5200, freq * 5.2), now);
-  filter.frequency.exponentialRampToValueAtTime(
-    Math.max(320, freq * 1.4),
-    now + duration
-  );
-
-  const gain = ctx.createGain();
-  gain.gain.setValueAtTime(0.0001, now);
-  gain.gain.linearRampToValueAtTime(volume, now + 0.009);
-  gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
-
-  // Основной тёплый тон + слегка расстроенный обертон для объёма
-  const oscMain = ctx.createOscillator();
-  oscMain.type = 'triangle';
-  oscMain.frequency.setValueAtTime(freq, now);
-
-  const oscBody = ctx.createOscillator();
-  oscBody.type = 'sine';
-  oscBody.frequency.setValueAtTime(freq * 1.003, now);
-
-  const oscSparkle = ctx.createOscillator();
-  oscSparkle.type = 'sine';
-  oscSparkle.frequency.setValueAtTime(freq * 2, now);
-
-  const sparkleGain = ctx.createGain();
-  sparkleGain.gain.setValueAtTime(0.22, now);
-  sparkleGain.gain.exponentialRampToValueAtTime(0.01, now + duration * 0.6);
-
-  oscMain.connect(filter);
-  oscBody.connect(filter);
-  oscSparkle.connect(sparkleGain);
-  sparkleGain.connect(filter);
-
-  filter.connect(gain);
-  gain.connect(out);
-
-  oscMain.start(now);
-  oscBody.start(now);
-  oscSparkle.start(now);
-
-  oscMain.stop(now + duration + 0.03);
-  oscBody.stop(now + duration + 0.03);
-  oscSparkle.stop(now + duration + 0.03);
-}
-
-/** Мягкий приятный «поп» при взятии фигуры */
+/** Мягкий приятный «блуп» при взятии фигуры из лотка */
 export function playPickupSound(): void {
   const audio = ensureAudio();
   if (!audio) return;
   const { ctx, out } = audio;
 
-  triggerSubPunch(ctx, out, 210, 440, 0.055, 0.14);
-  triggerNoiseBurst(ctx, out, 'bandpass', 2200, 3200, 2.2, 0.022, 0.06);
+  playWoodBody(ctx, out, 280, 540, 0.055, 0.16);
+  playMarimbaNote(ctx, out, 587.33, 0.07, 0.09);
 }
 
-/** Мощный, плотный тактильный «стук + бас» при установке блока на поле */
+/** Фирменный приятный «чпок + тёплый стук» при установке блока на доску */
 export function playPlaceSound(cellCount = 3): void {
   const audio = ensureAudio();
   if (!audio) return;
   const { ctx, out } = audio;
 
-  // Чем крупнее фигура, тем глубже и тяжелее бас
-  const weightBoost = Math.min(1.25, 0.9 + cellCount * 0.05);
+  const weight = Math.min(1.2, 0.92 + cellCount * 0.045);
 
-  // 1. Плотный саб-бас
-  triggerSubPunch(ctx, out, 165, 44, 0.13, 0.42 * weightBoost);
-  // 2. Деревянно-глянцевый корпус удара
-  triggerWarmPluck(ctx, out, 220, 0.075, 0.2);
-  // 3. Чёткий глянцевый щелчок поверхности
-  triggerNoiseBurst(ctx, out, 'bandpass', 1800, 900, 1.4, 0.028, 0.16);
+  // 1. Тёплый мягкий низ (ощущение веса фигуры)
+  playWoodBody(ctx, out, 145, 52, 0.11, 0.34 * weight);
+  // 2. Полированный деревянно-акриловый щелчок
+  playWoodBody(ctx, out, 460, 210, 0.048, 0.2);
+  // 3. Тактильный микро-клик поверхности
+  playSoftTapNoise(ctx, out, 1600, 750, 0.024, 0.11);
 }
 
-/** Приглушённый мягкий отказ (без неприятного визга) */
+/** Мягкий глухой «тук-тук», если поставить фигуру нельзя */
 export function playInvalidSound(): void {
   const audio = ensureAudio();
   if (!audio) return;
   const { ctx, out } = audio;
 
-  triggerSubPunch(ctx, out, 130, 72, 0.09, 0.2);
-  triggerSubPunch(ctx, out, 105, 62, 0.11, 0.16, 0.07);
+  playWoodBody(ctx, out, 160, 95, 0.075, 0.18);
+  playWoodBody(ctx, out, 125, 78, 0.095, 0.15, 0.065);
 }
 
-/** Сочный взрыв линий с нарастающей энергией на комбо */
+/**
+ * Оригинальный сочный снос линий и нарастающее комбо:
+ * каждая ступень комбо поднимается по мажорной пентатонике, а мульти-клиры рассыпаются каскадом.
+ */
 export function playClearSound(linesCount: number, combo: number): void {
   const audio = ensureAudio();
   if (!audio) return;
   const { ctx, out } = audio;
 
-  // 1. Мощный удар в грудь + энергетический всплеск
-  const punchPower = Math.min(0.62, 0.4 + linesCount * 0.07 + combo * 0.03);
-  triggerSubPunch(ctx, out, 150, 36, 0.22, punchPower);
-  triggerNoiseBurst(
-    ctx,
-    out,
-    'bandpass',
-    750,
-    3600,
-    0.9,
-    0.18 + Math.min(0.14, linesCount * 0.04),
-    0.18
-  );
-
-  // 2. Гармоничная пентатоническая прогрессия, плавно растущая от комбо (без режущих верхов)
-  const scale = [
-    261.63, // C4
-    293.66, // D4
+  // Мажорная пентатоника (звучит радостно и чисто на любой ступени комбо)
+  const pentatonic = [
     329.63, // E4
     392.0,  // G4
     440.0,  // A4
@@ -260,77 +251,93 @@ export function playClearSound(linesCount: number, combo: number): void {
     587.33, // D5
     659.25, // E5
     783.99, // G5
+    880.0,  // A5
+    1046.5, // C6
+    1174.66, // D6
   ];
 
-  const baseIdx = Math.min(scale.length - 4, Math.max(0, combo - 1));
-  const chordSteps = linesCount >= 3 ? [0, 2, 3, 5] : linesCount === 2 ? [0, 2, 4] : [0, 2, 3];
+  const baseIdx = Math.min(pentatonic.length - 4, Math.max(0, combo - 1));
 
-  chordSteps.forEach((step, idx) => {
-    const note = scale[Math.min(scale.length - 1, baseIdx + step)];
-    triggerWarmPluck(ctx, out, note, 0.34, 0.22, idx * 0.045);
+  // Глубокий сочный «бум» схлопывания
+  const boomPower = Math.min(0.55, 0.32 + linesCount * 0.06 + combo * 0.025);
+  playWoodBody(ctx, out, 155, 42, 0.2, boomPower);
+  playSoftTapNoise(ctx, out, 900, 3200, 0.15, 0.13);
+
+  // Восходящее хрустальное арпеджио
+  const pattern =
+    linesCount >= 3
+      ? [0, 1, 2, 3, 4]
+      : linesCount === 2
+        ? [0, 2, 3, 4]
+        : [0, 2, 3];
+
+  pattern.forEach((offset, idx) => {
+    const freq = pentatonic[Math.min(pentatonic.length - 1, baseIdx + offset)];
+    playMarimbaNote(ctx, out, freq, 0.32, 0.21, idx * 0.042);
   });
 
-  // 3. Дополнительный тёплый аккорд-подложка на мульти-клирах и сериях комбо x2+
-  if (linesCount >= 2 || combo >= 2) {
-    const root = scale[baseIdx];
-    triggerWarmPluck(ctx, out, root * 0.5, 0.42, 0.24, 0.02);
-    triggerWarmPluck(ctx, out, root * 1.5, 0.38, 0.16, 0.06);
+  // Богатый аккорд-шлейф на комбо x2+ или мульти-клирах
+  if (combo >= 2 || linesCount >= 2) {
+    const root = pentatonic[baseIdx];
+    playMarimbaNote(ctx, out, root * 0.5, 0.42, 0.18, 0.02);
+    playMarimbaNote(ctx, out, root * 1.5, 0.36, 0.14, 0.09);
   }
 }
 
-/** Эпичный фейерверк при полной очистке поля ALL CLEAR */
+/** Волшебный арфовый перелив при полной очистке поля (ALL CLEAR + новый стиль) */
 export function playAllClearSound(): void {
   const audio = ensureAudio();
   if (!audio) return;
   const { ctx, out } = audio;
 
-  triggerSubPunch(ctx, out, 170, 34, 0.32, 0.65);
-  triggerNoiseBurst(ctx, out, 'bandpass', 600, 4800, 0.8, 0.34, 0.24);
+  playWoodBody(ctx, out, 165, 40, 0.28, 0.52);
+  playSoftTapNoise(ctx, out, 700, 4200, 0.26, 0.15);
 
-  const notes = [261.63, 329.63, 392.0, 523.25, 659.25, 783.99];
-  notes.forEach((freq, idx) => {
-    triggerWarmPluck(ctx, out, freq, 0.48, 0.22, idx * 0.05);
+  const harp = [392.0, 493.88, 587.33, 783.99, 987.77, 1174.66];
+  harp.forEach((freq, idx) => {
+    playMarimbaNote(ctx, out, freq, 0.5, 0.2, idx * 0.048);
   });
 }
 
-/** Отсчёт 3-2-1 и мощный старт GO! */
+/** Приятный отсчёт 3-2-1 и сочный старт */
 export function playCountdownTick(isStart = false): void {
   const audio = ensureAudio();
   if (!audio) return;
   const { ctx, out } = audio;
 
   if (isStart) {
-    triggerSubPunch(ctx, out, 150, 46, 0.18, 0.45);
-    triggerWarmPluck(ctx, out, 392.0, 0.28, 0.22, 0);
-    triggerWarmPluck(ctx, out, 523.25, 0.34, 0.24, 0.04);
+    playWoodBody(ctx, out, 150, 50, 0.16, 0.35);
+    playMarimbaNote(ctx, out, 523.25, 0.26, 0.2, 0);
+    playMarimbaNote(ctx, out, 659.25, 0.32, 0.22, 0.045);
+    playMarimbaNote(ctx, out, 783.99, 0.38, 0.2, 0.09);
   } else {
-    triggerSubPunch(ctx, out, 130, 68, 0.07, 0.2);
-    triggerWarmPluck(ctx, out, 293.66, 0.12, 0.14, 0);
+    playWoodBody(ctx, out, 140, 74, 0.06, 0.15);
+    playMarimbaNote(ctx, out, 392.0, 0.12, 0.15);
   }
 }
 
-/** Глубокое мягкое завершение при отсутствии ходов */
+/** Мягкий нисходящий аккорд, когда закончились ходы */
 export function playEliminatedSound(): void {
   const audio = ensureAudio();
   if (!audio) return;
   const { ctx, out } = audio;
 
-  triggerSubPunch(ctx, out, 150, 42, 0.3, 0.36);
-  triggerWarmPluck(ctx, out, 311.13, 0.26, 0.18, 0);
-  triggerWarmPluck(ctx, out, 261.63, 0.34, 0.18, 0.12);
-  triggerWarmPluck(ctx, out, 196.0, 0.45, 0.2, 0.24);
+  playWoodBody(ctx, out, 140, 46, 0.26, 0.28);
+  playMarimbaNote(ctx, out, 392.0, 0.22, 0.17, 0);
+  playMarimbaNote(ctx, out, 329.63, 0.26, 0.17, 0.11);
+  playMarimbaNote(ctx, out, 261.63, 0.4, 0.18, 0.22);
 }
 
-/** Фанфары финала и пьедестала */
+/** Радостные фанфары финала */
 export function playVictorySound(): void {
   const audio = ensureAudio();
   if (!audio) return;
   const { ctx, out } = audio;
 
-  triggerSubPunch(ctx, out, 140, 44, 0.24, 0.44);
-  const fanfare = [329.63, 392.0, 523.25, 659.25];
+  playWoodBody(ctx, out, 150, 48, 0.22, 0.36);
+  const fanfare = [392.0, 523.25, 659.25, 783.99];
   fanfare.forEach((freq, idx) => {
-    triggerWarmPluck(ctx, out, freq, 0.44, 0.22, idx * 0.085);
+    playMarimbaNote(ctx, out, freq, 0.44, 0.2, idx * 0.08);
   });
-  triggerWarmPluck(ctx, out, 261.63, 0.55, 0.2, 0.255);
+  playMarimbaNote(ctx, out, 523.25, 0.52, 0.18, 0.24);
 }

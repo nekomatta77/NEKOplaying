@@ -58,6 +58,8 @@ export function createInitialBlockBlastState(
       usedSlots: '000',
       status: 'playing',
       boardCompact: emptyCompact,
+      activeStyleId: null,
+      allClearCount: 0,
       updatedAt: now,
     };
   });
