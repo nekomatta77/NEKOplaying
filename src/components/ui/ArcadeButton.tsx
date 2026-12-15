@@ -59,7 +59,7 @@ export function ArcadeButton({
     <button
       disabled={isDisabled}
       className={[
-        'inline-flex items-center justify-center font-bold tracking-wide select-none',
+        'inline-flex items-center justify-center font-bold tracking-wide select-none whitespace-nowrap',
         'border-b-4 transition-all duration-100 cursor-pointer',
         'active:border-b-0 active:translate-y-1',
         'disabled:opacity-50 disabled:cursor-not-allowed disabled:active:translate-y-0 disabled:active:border-b-4',

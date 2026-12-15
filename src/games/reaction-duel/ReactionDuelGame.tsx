@@ -15,6 +15,7 @@ import {
 import type { GameComponentProps } from '../../types/platform';
 import { Avatar } from '../../components/Avatars';
 import { ArcadeButton } from '../../components/ui/ArcadeButton';
+import { FullscreenControl } from '../../components/ui/FullscreenControl';
 import { getServerNow } from '../../lib/firebase';
 import { getSortedPlayers } from '../../services/roomService';
 import {
@@ -45,7 +46,6 @@ export function ReactionDuelGame({
   const finalizedRoundRef = useRef<number>(0);
   const localAttemptRef = useRef<Record<number, RoundAttempt>>({});
 
-  // Частый тик (25 мс) во время активного раунда для точной смены экрана
   useEffect(() => {
     if (!gameState) return;
     if (gameState.phase === 'round_results' || gameState.phase === 'podium') {
@@ -59,7 +59,6 @@ export function ReactionDuelGame({
     return () => window.clearInterval(timer);
   }, [gameState]);
 
-  // Вычисляем локальную визуальную фазу на основе синхронизированного серверного времени
   const visualPhase: ReactionPhase = useMemo(() => {
     if (!gameState) return 'countdown';
     if (gameState.phase === 'round_results' || gameState.phase === 'podium') {
@@ -74,7 +73,6 @@ export function ReactionDuelGame({
     return 'signal';
   }, [gameState, nowTick]);
 
-  // Фиксируем точный локальный performance.now() в момент появления зелёного сигнала
   useEffect(() => {
     if (!gameState) return;
     if (visualPhase === 'signal' && signalRoundRef.current !== gameState.round) {
@@ -90,7 +88,6 @@ export function ReactionDuelGame({
   const myAttempt: RoundAttempt | undefined =
     gameState?.attempts?.[currentUid] ?? localAttemptRef.current[currentRound];
 
-  // Хост следит за завершением раунда (все ответили или вышел таймаут 5 сек)
   useEffect(() => {
     if (!isHost || !gameState) return;
     if (gameState.phase === 'round_results' || gameState.phase === 'podium') {
@@ -111,9 +108,11 @@ export function ReactionDuelGame({
     }
   }, [isHost, gameState, players, nowTick, room.code]);
 
-  // Сброс защиты от двойного финализирования при начале нового раунда
   useEffect(() => {
-    if (gameState?.phase === 'countdown' && finalizedRoundRef.current === gameState.round) {
+    if (
+      gameState?.phase === 'countdown' &&
+      finalizedRoundRef.current === gameState.round
+    ) {
       finalizedRoundRef.current = 0;
     }
   }, [gameState?.phase, gameState?.round]);
@@ -152,7 +151,6 @@ export function ReactionDuelGame({
     }
   }, [gameState, submitting, myAttempt, visualPhase, currentUid, room.code]);
 
-  // Поддержка клавиши Пробел для быстрой реакции на ПК
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'Space' && !e.repeat) {
@@ -191,8 +189,8 @@ export function ReactionDuelGame({
 
   if (!gameState) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-arcade-glow text-slate-300">
-        Загрузка арены...
+      <div className="flex h-full items-center justify-center bg-arcade-glow text-slate-300">
+        Загрузка...
       </div>
     );
   }
@@ -221,49 +219,72 @@ export function ReactionDuelGame({
       return aHit - bHit;
     });
 
-  return (
-    <div className="relative flex min-h-screen flex-col bg-arcade-glow pb-10">
-      <div className="pointer-events-none fixed inset-0 bg-arcade-grid opacity-55" />
+  const podiumOrder =
+    standings.length >= 3
+      ? [
+          { player: standings[1], place: 2 },
+          { player: standings[0], place: 1 },
+          { player: standings[2], place: 3 },
+        ]
+      : standings.length === 2
+        ? [
+            { player: standings[0], place: 1 },
+            { player: standings[1], place: 2 },
+          ]
+        : standings.length === 1
+          ? [{ player: standings[0], place: 1 }]
+          : [];
 
-      {/* Верхняя панель матча */}
-      <header className="relative z-10 mx-auto flex w-full max-w-5xl items-center justify-between gap-3 px-4 pt-5 sm:px-6">
-        <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-linear-to-br from-amber-400 to-rose-500 text-slate-950 shadow-lg">
-            <Zap className="h-5 w-5 fill-current" />
+  return (
+    <div className="relative flex h-full w-full flex-col overflow-hidden bg-arcade-glow select-none">
+      <div className="pointer-events-none fixed inset-0 bg-arcade-grid opacity-50" />
+
+      {/* Компактная мобильная шапка (никогда не вылезает за края экрана) */}
+      <header className="relative z-10 mx-auto flex w-full max-w-4xl shrink-0 items-center justify-between gap-2 px-3 pt-3 sm:px-6 sm:pt-4">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          <div className="flex h-9 w-9 sm:h-10 sm:w-10 shrink-0 items-center justify-center rounded-xl bg-linear-to-br from-amber-400 to-rose-500 text-slate-950 shadow-lg">
+            <Zap className="h-4 w-4 sm:h-5 sm:w-5 fill-current" />
           </div>
-          <div>
-            <h1 className="text-lg font-black text-white">Реакция: Дуэль</h1>
-            <p className="text-xs font-semibold text-slate-400">
-              Раунд {gameState.round} из {gameState.totalRounds} • Комната #{room.code}
+          <div className="min-w-0">
+            <h1 className="truncate text-sm sm:text-lg font-black text-white leading-tight">
+              Реакция
+            </h1>
+            <p className="truncate text-[11px] sm:text-xs font-semibold text-slate-400">
+              Раунд {gameState.round} из {gameState.totalRounds}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <FullscreenControl />
+
           {isHost && visualPhase !== 'podium' && (
-            <ArcadeButton
-              size="sm"
-              variant="slate"
-              leftIcon={<Undo2 className="h-4 w-4" />}
+            <button
+              type="button"
               onClick={() => void onReturnToLobby()}
+              title="В комнату"
+              className="flex h-9 items-center gap-1.5 rounded-xl border border-white/10 bg-[#1E263B] px-2.5 sm:px-3 text-xs font-bold text-slate-100 whitespace-nowrap transition hover:bg-[#27314B] cursor-pointer"
             >
-              В комнату
-            </ArcadeButton>
+              <Undo2 className="h-4 w-4 shrink-0" />
+              <span className="hidden sm:inline">В комнату</span>
+            </button>
           )}
-          <ArcadeButton
-            size="sm"
-            variant="danger"
-            leftIcon={<LogOut className="h-4 w-4" />}
+
+          <button
+            type="button"
             onClick={() => void onLeaveRoom()}
+            title="Выйти"
+            className="flex h-9 items-center gap-1.5 rounded-xl bg-rose-600 px-2.5 sm:px-3 text-xs font-bold text-white whitespace-nowrap transition hover:bg-rose-500 cursor-pointer"
           >
-            Выйти
-          </ArcadeButton>
+            <LogOut className="h-4 w-4 shrink-0" />
+            <span className="hidden sm:inline">Выйти</span>
+          </button>
         </div>
       </header>
 
       {/* Основная сцена */}
-      <main className="relative z-10 mx-auto mt-6 flex w-full max-w-5xl flex-1 flex-col gap-6 px-4 sm:px-6">
-        {/* ФАЗЫ АКТИВНОГО РАУНДА */}
+      <main className="relative z-10 mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col gap-3 sm:gap-5 px-3 py-3 sm:px-6 sm:py-5 overflow-hidden">
+        {/* ==================== АКТИВНЫЙ РАУНД ==================== */}
         {(visualPhase === 'countdown' ||
           visualPhase === 'waiting_signal' ||
           visualPhase === 'signal') && (
@@ -276,7 +297,7 @@ export function ReactionDuelGame({
                 void handleArenaPress();
               }}
               disabled={visualPhase === 'countdown' || Boolean(myAttempt)}
-              className={`relative flex min-h-85 sm:min-h-100 w-full flex-col items-center justify-center rounded-3xl border-2 p-8 text-center shadow-2xl transition-colors select-none cursor-pointer disabled:cursor-default ${
+              className={`relative flex min-h-0 w-full flex-1 flex-col items-center justify-center rounded-3xl border-2 p-6 text-center shadow-2xl transition-colors select-none cursor-pointer disabled:cursor-default ${
                 myAttempt
                   ? myAttempt.status === 'false_start'
                     ? 'border-rose-500/60 bg-rose-950/75'
@@ -292,26 +313,27 @@ export function ReactionDuelGame({
                 <motion.div
                   initial={{ scale: 0.9, opacity: 0 }}
                   animate={{ scale: 1, opacity: 1 }}
-                  className="flex flex-col items-center gap-3"
+                  className="flex flex-col items-center gap-2.5"
                 >
                   {myAttempt.status === 'false_start' ? (
                     <>
-                      <AlertTriangle className="h-16 w-16 text-rose-400" />
+                      <AlertTriangle className="h-14 w-14 text-rose-400" />
                       <h2 className="text-3xl sm:text-4xl font-black text-rose-200">
                         Фальстарт!
                       </h2>
-                      <p className="text-sm text-rose-300/90">
-                        Вы нажали слишком рано — 0 очков в этом раунде. Ждём остальных игроков...
+                      <p className="text-xs sm:text-sm text-rose-300/90">
+                        Слишком рано — 0 очков
                       </p>
                     </>
                   ) : (
                     <>
-                      <CheckCircle2 className="h-16 w-16 text-cyan-300" />
+                      <CheckCircle2 className="h-14 w-14 text-cyan-300" />
                       <h2 className="font-mono text-5xl sm:text-6xl font-black text-white">
-                        {myAttempt.reactionMs} <span className="text-2xl text-cyan-300">мс</span>
+                        {myAttempt.reactionMs}{' '}
+                        <span className="text-2xl text-cyan-300">мс</span>
                       </h2>
-                      <p className="text-sm font-semibold text-cyan-200">
-                        Результат зафиксирован! Ждём соперников...
+                      <p className="text-xs sm:text-sm font-semibold text-cyan-200">
+                        Ждём соперников...
                       </p>
                     </>
                   )}
@@ -319,55 +341,49 @@ export function ReactionDuelGame({
               ) : visualPhase === 'countdown' ? (
                 <div className="flex flex-col items-center gap-3">
                   <span className="rounded-full bg-violet-500/20 px-4 py-1 text-xs font-bold uppercase tracking-widest text-violet-300">
-                    Приготовьтесь
+                    Приготовься
                   </span>
                   <motion.div
                     key={countdownSeconds}
-                    initial={{ scale: 1.4, opacity: 0 }}
+                    initial={{ scale: 1.35, opacity: 0 }}
                     animate={{ scale: 1, opacity: 1 }}
                     className="font-display text-8xl sm:text-9xl font-black text-white"
                   >
                     {countdownSeconds}
                   </motion.div>
-                  <p className="text-sm text-slate-400">
-                    Жмите на экран или клавишу <kbd className="rounded bg-white/10 px-2 py-0.5 font-mono text-xs text-white">Пробел</kbd>, когда он станет зелёным
+                  <p className="text-xs sm:text-sm text-slate-400">
+                    Нажми на экран, когда он станет зелёным
                   </p>
                 </div>
               ) : visualPhase === 'waiting_signal' ? (
                 <div className="flex flex-col items-center gap-3">
-                  <Clock className="h-16 w-16 text-rose-400 animate-pulse" />
+                  <Clock className="h-14 w-14 sm:h-16 sm:w-16 text-rose-400 animate-pulse" />
                   <h2 className="text-4xl sm:text-6xl font-black tracking-tight text-white">
                     ЖДИ...
                   </h2>
-                  <p className="text-sm sm:text-base font-medium text-rose-200">
-                    Не нажимай раньше зелёного сигнала!
+                  <p className="text-xs sm:text-base font-medium text-rose-200">
+                    Не нажимай раньше сигнала
                   </p>
                 </div>
               ) : (
                 <div className="flex flex-col items-center gap-3 text-slate-950">
-                  <Zap className="h-20 w-20 fill-current" />
+                  <Zap className="h-16 w-16 sm:h-20 sm:w-20 fill-current" />
                   <h2 className="text-5xl sm:text-7xl font-black tracking-tight">
                     ЖМИ!
                   </h2>
-                  <p className="text-base font-bold text-slate-900/80">
-                    Кликни или нажми Пробел прямо сейчас!
-                  </p>
                 </div>
               )}
             </motion.button>
 
             {/* Живая лента статусов соперников */}
-            <div className="rounded-3xl border border-white/10 bg-[#131824]/95 p-4 shadow-xl">
-              <p className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-400">
-                Статус игроков в раунде
-              </p>
-              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+            <div className="shrink-0 rounded-3xl border border-white/10 bg-[#131824]/95 p-3.5 sm:p-4 shadow-xl">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 {players.map((player) => {
                   const attempt = gameState.attempts?.[player.uid];
                   return (
                     <div
                       key={player.uid}
-                      className="flex items-center gap-2.5 rounded-2xl border border-white/10 bg-[#0B0E14]/80 p-2.5"
+                      className="flex min-w-0 items-center gap-2 rounded-2xl border border-white/10 bg-[#0B0E14]/80 p-2"
                     >
                       <Avatar avatarId={player.avatar} size="sm" />
                       <div className="min-w-0 flex-1">
@@ -375,15 +391,15 @@ export function ReactionDuelGame({
                           {player.name}
                         </p>
                         {!attempt ? (
-                          <span className="text-[11px] text-slate-500">
+                          <span className="block truncate text-[11px] text-slate-500">
                             В игре...
                           </span>
                         ) : attempt.status === 'false_start' ? (
-                          <span className="text-[11px] font-bold text-rose-400">
+                          <span className="block truncate text-[11px] font-bold text-rose-400">
                             Фальстарт
                           </span>
                         ) : (
-                          <span className="font-mono text-[11px] font-bold text-emerald-400">
+                          <span className="block truncate font-mono text-[11px] font-bold text-emerald-400">
                             {attempt.reactionMs} мс
                           </span>
                         )}
@@ -396,189 +412,292 @@ export function ReactionDuelGame({
           </>
         )}
 
-        {/* ИТОГИ РАУНДА */}
+        {/* ==================== ИТОГИ РАУНДА ==================== */}
         {visualPhase === 'round_results' && (
           <motion.div
-            initial={{ opacity: 0, y: 14 }}
+            initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
-            className="rounded-3xl border border-white/10 bg-[#131824]/95 p-6 shadow-2xl"
+            className="flex min-h-0 flex-1 flex-col rounded-3xl border border-white/10 bg-[#131824]/95 p-4 sm:p-6 shadow-2xl"
           >
-            <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+            <div className="mb-4 flex shrink-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <span className="text-xs font-bold uppercase tracking-wider text-violet-300">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-violet-300">
                   Раунд {gameState.round} завершён
                 </span>
-                <h2 className="text-2xl font-black text-white">Результаты реакции</h2>
+                <h2 className="text-xl sm:text-2xl font-black text-white">
+                  Результаты раунда
+                </h2>
               </div>
 
               {isHost ? (
                 <ArcadeButton
                   variant="emerald"
-                  size="lg"
+                  size="md"
                   loading={hostActionBusy}
-                  rightIcon={<ArrowRight className="h-5 w-5" />}
+                  rightIcon={<ArrowRight className="h-4 w-4" />}
                   onClick={() => void handleHostNext()}
+                  className="w-full sm:w-auto"
                 >
                   {gameState.round >= gameState.totalRounds
-                    ? 'Показать пьедестал'
+                    ? 'Итоги матча'
                     : `Раунд ${gameState.round + 1}`}
                 </ArcadeButton>
               ) : (
-                <span className="rounded-2xl border border-white/10 bg-[#0B0E14] px-4 py-2.5 text-sm font-semibold text-slate-400">
-                  Ждём, пока хост запустит продолжение...
+                <span className="rounded-2xl border border-white/10 bg-[#0B0E14] px-3.5 py-2 text-center text-xs sm:text-sm font-semibold text-slate-400">
+                  Ждём хоста...
                 </span>
               )}
             </div>
 
-            <div className="space-y-2.5">
-              {roundRows.map((row, idx) => (
-                <div
-                  key={row.player.uid}
-                  className={`flex items-center justify-between gap-4 rounded-2xl border p-3.5 ${
-                    idx === 0 && row.attempt?.status === 'hit'
-                      ? 'border-amber-400/45 bg-amber-400/10'
-                      : 'border-white/10 bg-[#0B0E14]/80'
-                  }`}
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span className="w-6 text-center font-mono text-sm font-black text-slate-400">
-                      #{idx + 1}
-                    </span>
-                    <Avatar avatarId={row.player.avatar} size="sm" />
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-bold text-white">
-                        {row.player.name}
-                      </p>
-                      <p className="text-xs text-slate-400">
-                        Всего очков: <span className="font-bold text-slate-200">{row.totalScore}</span>
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-3 shrink-0">
-                    {row.attempt?.status === 'hit' ? (
-                      <span className="rounded-xl bg-emerald-500/15 px-3 py-1 font-mono text-sm font-black text-emerald-300">
-                        {row.attempt.reactionMs} мс
-                      </span>
-                    ) : row.attempt?.status === 'false_start' ? (
-                      <span className="rounded-xl bg-rose-500/15 px-3 py-1 text-xs font-bold text-rose-300">
-                        Фальстарт
-                      </span>
-                    ) : (
-                      <span className="rounded-xl bg-slate-500/15 px-3 py-1 text-xs font-bold text-slate-400">
-                        Не успел
-                      </span>
-                    )}
-
-                    <span className="min-w-14 text-right font-mono text-sm font-black text-amber-300">
-                      +{row.roundPoints}
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </motion.div>
-        )}
-
-        {/* ФИНАЛЬНЫЙ ПЬЕДЕСТАЛ */}
-        {visualPhase === 'podium' && (
-          <motion.div
-            initial={{ opacity: 0, scale: 0.96 }}
-            animate={{ opacity: 1, scale: 1 }}
-            className="rounded-3xl border border-white/10 bg-[#131824]/95 p-6 sm:p-8 text-center shadow-2xl"
-          >
-            <div className="mx-auto mb-3 flex h-16 w-16 items-center justify-center rounded-2xl bg-amber-400/15 text-amber-300 border border-amber-400/30">
-              <Trophy className="h-9 w-9" />
-            </div>
-            <h2 className="text-3xl font-black text-white">Пьедестал победителей</h2>
-            <p className="mt-1 mb-7 text-sm text-slate-400">
-              Итоговый зачёт после {gameState.totalRounds} раундов
-            </p>
-
-            {/* Топ-3 */}
-            <div className="mb-7 grid grid-cols-1 gap-4 sm:grid-cols-3">
-              {standings.slice(0, 3).map((player, index) => {
-                const score = gameState.scores?.[player.uid] ?? 0;
-                const badgeStyles =
-                  index === 0
-                    ? 'border-amber-400/50 bg-amber-400/10 text-amber-300'
-                    : index === 1
-                      ? 'border-slate-300/30 bg-slate-300/10 text-slate-200'
-                      : 'border-orange-500/35 bg-orange-500/10 text-orange-300';
+            {/* Прокручиваемый список без налипания текста на мобильных */}
+            <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto overscroll-contain pr-0.5">
+              {roundRows.map((row, idx) => {
+                const isMe = row.player.uid === currentUid;
+                const isWinner = idx === 0 && row.attempt?.status === 'hit';
 
                 return (
                   <div
-                    key={player.uid}
-                    className={`flex flex-col items-center rounded-3xl border p-5 ${badgeStyles}`}
+                    key={row.player.uid}
+                    className={`flex items-center justify-between gap-3 rounded-2xl border p-3 ${
+                      isWinner
+                        ? 'border-amber-400/45 bg-amber-400/10'
+                        : isMe
+                          ? 'border-violet-500/40 bg-violet-500/10'
+                          : 'border-white/10 bg-[#0B0E14]/80'
+                    }`}
                   >
-                    <div className="mb-2 flex items-center gap-1 text-xs font-black uppercase tracking-wider">
-                      {index === 0 && <Crown className="h-4 w-4" />}
-                      <span>{index + 1} место</span>
+                    {/* Левая часть: место + аватар + полный ник + общие очки */}
+                    <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                      <span
+                        className={`w-6 shrink-0 text-center font-mono text-xs sm:text-sm font-black ${
+                          isWinner ? 'text-amber-300' : 'text-slate-400'
+                        }`}
+                      >
+                        #{idx + 1}
+                      </span>
+                      <Avatar avatarId={row.player.avatar} size="sm" />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <p className="truncate text-sm font-bold text-white">
+                            {row.player.name}
+                          </p>
+                          {isMe && (
+                            <span className="shrink-0 rounded bg-violet-500/25 px-1.5 py-0.5 text-[10px] font-bold text-violet-200">
+                              Вы
+                            </span>
+                          )}
+                        </div>
+                        <p className="whitespace-nowrap text-xs text-slate-400">
+                          Всего:{' '}
+                          <span className="font-mono font-bold text-slate-200">
+                            {row.totalScore}
+                          </span>
+                        </p>
+                      </div>
                     </div>
-                    <Avatar avatarId={player.avatar} size="lg" className="mb-3" />
-                    <p className="max-w-full truncate text-base font-extrabold text-white">
-                      {player.name}
-                    </p>
-                    <p className="mt-1 font-mono text-2xl font-black">
-                      {score} <span className="text-xs font-sans font-semibold opacity-75">очк.</span>
-                    </p>
+
+                    {/* Правая часть: компактный стек на мобилке, в строку на ПК */}
+                    <div className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-3">
+                      {row.attempt?.status === 'hit' ? (
+                        <span className="whitespace-nowrap rounded-xl bg-emerald-500/15 px-2.5 py-1 font-mono text-xs sm:text-sm font-black text-emerald-300">
+                          {row.attempt.reactionMs} мс
+                        </span>
+                      ) : row.attempt?.status === 'false_start' ? (
+                        <span className="whitespace-nowrap rounded-xl bg-rose-500/15 px-2.5 py-1 text-[11px] sm:text-xs font-bold text-rose-300">
+                          Фальстарт
+                        </span>
+                      ) : (
+                        <span className="whitespace-nowrap rounded-xl bg-slate-500/15 px-2.5 py-1 text-[11px] sm:text-xs font-bold text-slate-400">
+                          Не успел
+                        </span>
+                      )}
+
+                      <span className="whitespace-nowrap font-mono text-xs sm:text-sm font-black text-amber-300 sm:min-w-12 sm:text-right">
+                        +{row.roundPoints}
+                      </span>
+                    </div>
                   </div>
                 );
               })}
             </div>
+          </motion.div>
+        )}
 
-            {/* Остальные игроки (если больше 3) */}
-            {standings.length > 3 && (
-              <div className="mb-7 space-y-2 text-left">
-                {standings.slice(3).map((player, idx) => (
-                  <div
-                    key={player.uid}
-                    className="flex items-center justify-between rounded-2xl border border-white/10 bg-[#0B0E14]/80 px-4 py-2.5"
-                  >
-                    <div className="flex items-center gap-3">
-                      <span className="font-mono text-sm font-bold text-slate-500">
-                        #{idx + 4}
-                      </span>
-                      <Avatar avatarId={player.avatar} size="xs" />
-                      <span className="text-sm font-bold text-white">{player.name}</span>
-                    </div>
-                    <span className="font-mono text-sm font-bold text-slate-300">
-                      {gameState.scores?.[player.uid] ?? 0} очк.
-                    </span>
-                  </div>
-                ))}
+        {/* ==================== ФИНАЛЬНЫЙ ПЬЕДЕСТАЛ (MOBILE-FIRST) ==================== */}
+        {visualPhase === 'podium' && (
+          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain pb-20 sm:pb-0">
+            <motion.div
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="rounded-3xl border border-white/10 bg-[#131824]/95 p-4 sm:p-7 shadow-2xl"
+            >
+              <div className="mb-5 flex flex-col items-center text-center">
+                <div className="mb-2 flex h-12 w-12 sm:h-14 sm:w-14 items-center justify-center rounded-2xl border border-amber-400/35 bg-amber-400/15 text-amber-300">
+                  <Trophy className="h-6 w-6 sm:h-8 sm:w-8" />
+                </div>
+                <h2 className="text-2xl sm:text-3xl font-black text-white">
+                  Итоги матча
+                </h2>
               </div>
-            )}
 
-            {/* Кнопки после матча */}
-            <div className="flex flex-wrap items-center justify-center gap-3">
+              {/* 3-ступенчатый пьедестал */}
+              {podiumOrder.length > 0 && (
+                <div
+                  className={`mb-5 grid items-end gap-2 sm:gap-4 pt-2 ${
+                    podiumOrder.length === 3
+                      ? 'grid-cols-3'
+                      : podiumOrder.length === 2
+                        ? 'mx-auto max-w-md grid-cols-2'
+                        : 'mx-auto max-w-xs grid-cols-1'
+                  }`}
+                >
+                  {podiumOrder.map(({ player, place }) => {
+                    const isFirst = place === 1;
+                    const isSecond = place === 2;
+                    const isMe = player.uid === currentUid;
+                    const total = gameState.scores?.[player.uid] ?? 0;
+
+                    const pedestalHeight = isFirst
+                      ? 'h-24 sm:h-28'
+                      : isSecond
+                        ? 'h-18 sm:h-22'
+                        : 'h-14 sm:h-18';
+
+                    const pedestalColors = isFirst
+                      ? 'border-amber-400/55 bg-linear-to-b from-amber-400/25 to-amber-500/5 text-amber-300'
+                      : isSecond
+                        ? 'border-slate-300/35 bg-linear-to-b from-slate-300/20 to-slate-400/5 text-slate-200'
+                        : 'border-orange-500/40 bg-linear-to-b from-orange-500/20 to-orange-600/5 text-orange-300';
+
+                    return (
+                      <div key={player.uid} className="flex flex-col items-center">
+                        <div className="mb-2 flex flex-col items-center">
+                          {isFirst && (
+                            <Crown className="mb-1 h-5 w-5 text-amber-400 fill-amber-400/30" />
+                          )}
+                          <Avatar
+                            avatarId={player.avatar}
+                            size={isFirst ? 'lg' : 'md'}
+                            className={
+                              isFirst
+                                ? 'ring-2 ring-amber-400'
+                                : isMe
+                                  ? 'ring-2 ring-violet-400'
+                                  : ''
+                            }
+                          />
+                          <p className="mt-1.5 max-w-22 sm:max-w-32 truncate text-xs sm:text-sm font-extrabold text-white">
+                            {player.name}
+                          </p>
+                        </div>
+
+                        <div
+                          className={`flex w-full flex-col items-center justify-center rounded-t-2xl rounded-b-xl border px-1.5 text-center ${pedestalHeight} ${pedestalColors}`}
+                        >
+                          <span className="font-mono text-base sm:text-2xl font-black leading-none text-white">
+                            {total}
+                          </span>
+                          <span className="mt-1 text-[10px] sm:text-xs font-black uppercase tracking-wider opacity-85">
+                            {place} место
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Полный список очков */}
+              <div className="space-y-2">
+                {standings.map((player, idx) => {
+                  const isMe = player.uid === currentUid;
+                  return (
+                    <div
+                      key={player.uid}
+                      className={`flex items-center justify-between gap-3 rounded-2xl border p-3 ${
+                        isMe
+                          ? 'border-violet-500/45 bg-violet-500/10'
+                          : 'border-white/8 bg-[#0B0E14]/80'
+                      }`}
+                    >
+                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                        <span className="w-6 shrink-0 text-center font-mono text-xs sm:text-sm font-black text-slate-400">
+                          #{idx + 1}
+                        </span>
+                        <Avatar avatarId={player.avatar} size="sm" />
+                        <p className="truncate text-sm font-bold text-white">
+                          {player.name}
+                        </p>
+                      </div>
+                      <span className="shrink-0 whitespace-nowrap font-mono text-base font-black text-white">
+                        {gameState.scores?.[player.uid] ?? 0}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Кнопки на ПК */}
+              <div className="mt-6 hidden sm:flex items-center justify-center gap-3">
+                {isHost ? (
+                  <>
+                    <ArcadeButton
+                      variant="emerald"
+                      size="lg"
+                      loading={hostActionBusy}
+                      leftIcon={<RotateCcw className="h-5 w-5" />}
+                      onClick={() => void handleHostRestart()}
+                    >
+                      Сыграть ещё
+                    </ArcadeButton>
+                    <ArcadeButton
+                      variant="violet"
+                      size="lg"
+                      leftIcon={<Undo2 className="h-5 w-5" />}
+                      onClick={() => void onReturnToLobby()}
+                    >
+                      В комнату
+                    </ArcadeButton>
+                  </>
+                ) : (
+                  <p className="text-sm font-semibold text-slate-400">
+                    Ждём решение хоста
+                  </p>
+                )}
+              </div>
+            </motion.div>
+
+            {/* Нижняя панель кнопок на смартфонах */}
+            <div className="fixed inset-x-0 bottom-0 z-30 border-t border-white/10 bg-[#0B0E14]/95 px-3 py-3 sm:hidden">
               {isHost ? (
-                <>
+                <div className="mx-auto flex max-w-md gap-2.5">
                   <ArcadeButton
                     variant="emerald"
-                    size="lg"
+                    size="md"
                     loading={hostActionBusy}
-                    leftIcon={<RotateCcw className="h-5 w-5" />}
+                    leftIcon={<RotateCcw className="h-4 w-4" />}
                     onClick={() => void handleHostRestart()}
+                    className="flex-1"
                   >
                     Сыграть ещё
                   </ArcadeButton>
                   <ArcadeButton
                     variant="violet"
-                    size="lg"
-                    leftIcon={<Undo2 className="h-5 w-5" />}
+                    size="md"
+                    leftIcon={<Undo2 className="h-4 w-4" />}
                     onClick={() => void onReturnToLobby()}
+                    className="flex-1"
                   >
-                    В комнату ожидания
+                    В комнату
                   </ArcadeButton>
-                </>
+                </div>
               ) : (
-                <p className="text-sm font-semibold text-slate-400">
-                  Хост может запустить реванш или вернуть комнату в ожидание
+                <p className="py-1 text-center text-xs font-semibold text-slate-400">
+                  Ждём, пока хост начнёт реванш
                 </p>
               )}
             </div>
-          </motion.div>
+          </div>
         )}
       </main>
     </div>
