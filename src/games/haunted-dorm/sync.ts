@@ -1,7 +1,7 @@
 import { ref, runTransaction, set, update } from 'firebase/database';
 import { db, getServerNow } from '../../lib/firebase';
 import type { AvatarId, PlayerProfile, RoomPlayer } from '../../types/platform';
-import { DOOR_LEVELS, getGhostStat } from './catalog';
+import { DOOR_LEVELS, getBedMaxHp, getGhostBaseStat } from './catalog';
 import {
   DORM_ROOMS,
   GHOST_SPAWN_TILE,
@@ -9,6 +9,7 @@ import {
   tileToWorldCenter,
 } from './map';
 import {
+  BLOOD_MOON_INTERVAL_MS,
   NIGHT_DURATION_SEC,
   PREP_DURATION_MS,
   type DormRoomState,
@@ -45,14 +46,11 @@ export function isHauntedDormState(value: unknown): value is HauntedDormState {
     typeof c.endsAt === 'number' &&
     Boolean(c.dormRooms) &&
     Boolean(c.survivors) &&
-    Boolean(c.ghost)
+    Boolean(c.ghost) &&
+    typeof c.ghost?.souls === 'number'
   );
 }
 
-/**
- * Создаёт начальное состояние матча: 6 выживших (люди + ИИ-боты) спавнятся в центральном холле,
- * а 9 разноразмерных комнат по всей карте свободны — начинается 30-секундный забег!
- */
 export function createInitialHauntedDormState(
   players: RoomPlayer[],
   rawMode?: string
@@ -62,6 +60,7 @@ export function createInitialHauntedDormState(
   const prepEndsAt = now + PREP_DURATION_MS;
   const startedAt = prepEndsAt;
   const endsAt = startedAt + NIGHT_DURATION_SEC * 1000;
+  const nextBloodMoonAt = startedAt + BLOOD_MOON_INTERVAL_MS;
 
   let hunterUid: string | null = null;
   if (mode === 'hunter' && players.length >= 2) {
@@ -69,7 +68,7 @@ export function createInitialHauntedDormState(
     hunterUid = pick.uid;
   }
 
-  // Все 9 комнат свободны на старте
+  const initialBedHp = getBedMaxHp(1);
   const dormRooms: Record<string, DormRoomState> = {};
   for (const def of DORM_ROOMS) {
     dormRooms[String(def.index)] = {
@@ -79,24 +78,27 @@ export function createInitialHauntedDormState(
       ownerAvatar: 'cyber-cat',
       isBot: false,
       locked: false,
+      doorBroken: false,
       alive: true,
       bedLevel: 1,
+      bedHp: initialBedHp,
+      bedMaxHp: initialBedHp,
       doorLevel: 1,
       doorHp: DOOR_LEVELS[0].value,
       doorMaxHp: DOOR_LEVELS[0].value,
-      gold: 25,
+      gold: 30,
       energy: 0,
       lastRepairAt: 0,
       shieldUntil: 0,
       shieldCooldownUntil: 0,
       trapCooldownUntil: 0,
+      charmCooldownUntil: 0,
       empUntil: 0,
       survivedSec: 0,
       tiles: {},
     };
   }
 
-  // Формируем список выживших (живые игроки + добиваем ботами до 6 человек)
   const humanSurvivors = players.filter((p) => p.uid !== hunterUid);
   const survivors: Record<string, SurvivorActor> = {};
 
@@ -120,7 +122,6 @@ export function createInitialHauntedDormState(
     };
   });
 
-  // Выбираем случайные стартовые цели для ботов (разные комнаты, включая угловые)
   const roomIndices = DORM_ROOMS.map((r) => r.index).sort(
     () => Math.random() - 0.5
   );
@@ -149,7 +150,7 @@ export function createInitialHauntedDormState(
   }
 
   const ghostSpawn = tileToWorldCenter(GHOST_SPAWN_TILE);
-  const ghostBase = getGhostStat(1, mode);
+  const ghostBase = getGhostBaseStat(1, mode);
 
   const state: HauntedDormState = {
     phase: 'prep',
@@ -158,6 +159,8 @@ export function createInitialHauntedDormState(
     prepEndsAt,
     startedAt,
     endsAt,
+    bloodMoonUntil: 0,
+    nextBloodMoonAt,
     winner: null,
     winReason: null,
     survivors,
@@ -171,6 +174,10 @@ export function createInitialHauntedDormState(
       xp: 0,
       hp: ghostBase.maxHp,
       maxHp: ghostBase.maxHp,
+      souls: 0,
+      dmgUpgrades: 0,
+      hpUpgrades: 0,
+      speedUpgrades: 0,
       aiState: 'waiting',
       targetRoomIndex: null,
       targetRunnerUid: null,
@@ -180,10 +187,14 @@ export function createInitialHauntedDormState(
       slowFactor: 0,
       stunUntil: 0,
       lastAttackAt: 0,
+      lastAttackX: ghostSpawn.x,
+      lastAttackY: ghostSpawn.y,
+      lastAttackDmg: 0,
       lastRageAt: 0,
       lastEmpAt: 0,
       lastDashAt: 0,
       lastEmpFxAt: 0,
+      lastUpgradeProcessedAt: 0,
     },
     hunterInput: {
       x: ghostSpawn.x,
@@ -193,6 +204,8 @@ export function createInitialHauntedDormState(
       rageRequestedAt: 0,
       empRequestedAt: 0,
       dashRequestedAt: 0,
+      upgradeStat: null,
+      upgradeRequestedAt: 0,
       updatedAt: now,
     },
   };
@@ -200,9 +213,6 @@ export function createInitialHauntedDormState(
   return state as unknown as Record<string, unknown>;
 }
 
-/**
- * Синхронизация позиции бегущего игрока-выжившего (вызывается троттлингом ~110 мс).
- */
 export async function syncSurvivorMove(
   roomCode: string,
   uid: string,
@@ -220,10 +230,6 @@ export async function syncSurvivorMove(
   });
 }
 
-/**
- * Атомарная транзакция: игрок добежал до кровати и нажал «Лечь спать».
- * Гарантирует, что два игрока не займут одну и ту же кровать одновременно!
- */
 export async function claimBedAndSleep(
   roomCode: string,
   uid: string,
@@ -235,7 +241,7 @@ export async function claimBedAndSleep(
   const result = await runTransaction(roomRef, (current: DormRoomState | null) => {
     if (!current) return current;
     if (current.ownerUid && current.ownerUid !== uid) {
-      return; // Отмена транзакции — комната уже занята
+      return;
     }
     return {
       ...current,
@@ -244,6 +250,7 @@ export async function claimBedAndSleep(
       ownerAvatar: profile.avatar,
       isBot: false,
       locked: true,
+      doorBroken: false,
       alive: true,
     };
   });

@@ -2,6 +2,7 @@ import {
   GRID_COLS,
   GRID_ROWS,
   TILE_SIZE,
+  tileKey,
   type DoorSide,
   type DormRoomDef,
   type DormRoomState,
@@ -9,14 +10,6 @@ import {
   type WorldPos,
 } from './types';
 
-/**
- * Типы тайлов сетки 30×34:
- * 0 = стена / пустота
- * 1 = пол коридора
- * 2 = пол комнаты
- * 3 = дверной проём комнаты
- * 4 = красный зал спавна Призрака (алтарь лечения)
- */
 export const TILE_WALL = 0;
 export const TILE_CORRIDOR = 1;
 export const TILE_ROOM = 2;
@@ -88,12 +81,8 @@ function createRoomDef(cfg: {
   };
 }
 
-/**
- * 9 комнат разного размера (от 5 до 19 слотов под постройки), разбросанных по всем крыльям общаги.
- * Дальние угловые комнаты (VIP и Огромная) дают максимум места, но до них нужно успеть добежать!
- */
 export const DORM_ROOMS: readonly DormRoomDef[] = [
-  // 0: Северо-западный угол — VIP 4×4 (15 слотов!)
+  // 0: Северо-западный угол — VIP 4×4 (15 слотов)
   createRoomDef({
     index: 0,
     name: 'VIP-Люкс СЗ',
@@ -119,7 +108,7 @@ export const DORM_ROOMS: readonly DormRoomDef[] = [
     doorSide: 'south',
     bedTile: { col: 26, row: 4 },
   }),
-  // 2: Западное крыло — Маленькая 3×3 (8 слотов, близко к старту)
+  // 2: Западное крыло — Маленькая 3×3 (8 слотов)
   createRoomDef({
     index: 2,
     name: 'Ближняя З',
@@ -132,7 +121,7 @@ export const DORM_ROOMS: readonly DormRoomDef[] = [
     doorSide: 'east',
     bedTile: { col: 4, row: 12 },
   }),
-  // 3: Восточное крыло — Средняя 4×3 (11 слотов, близко к старту)
+  // 3: Восточное крыло — Средняя 4×3 (11 слотов)
   createRoomDef({
     index: 3,
     name: 'Восточная',
@@ -158,7 +147,7 @@ export const DORM_ROOMS: readonly DormRoomDef[] = [
     doorSide: 'north',
     bedTile: { col: 3, row: 22 },
   }),
-  // 5: Нижний восток — Экспресс 3×2 (5 слотов — крошечная, но быстрая)
+  // 5: Нижний восток — Каморка 3×2 (5 слотов)
   createRoomDef({
     index: 5,
     name: 'Каморка В',
@@ -197,7 +186,7 @@ export const DORM_ROOMS: readonly DormRoomDef[] = [
     doorSide: 'north',
     bedTile: { col: 16, row: 30 },
   }),
-  // 8: Юго-восточный угол — ОГРОМНАЯ 5×4 (19 слотов! Главная цель забега)
+  // 8: Юго-восточный угол — ОГРОМНАЯ 5×4 (19 слотов)
   createRoomDef({
     index: 8,
     name: 'Пентхаус ЮВ',
@@ -212,7 +201,6 @@ export const DORM_ROOMS: readonly DormRoomDef[] = [
   }),
 ];
 
-/** Построение статичной матрицы карты 30×34 */
 function buildTileGrid(): {
   grid: Uint8Array;
   roomOfTile: Int8Array;
@@ -241,19 +229,16 @@ function buildTileGrid(): {
     }
   };
 
-  // Коридоры (3 горизонтальных + 3 вертикальных)
-  fillRect(2, 8, 26, 2, TILE_CORRIDOR); // Верхний коридор
-  fillRect(2, 17, 26, 2, TILE_CORRIDOR); // Центральный коридор
-  fillRect(2, 25, 26, 2, TILE_CORRIDOR); // Нижний коридор
-  fillRect(8, 8, 2, 19, TILE_CORRIDOR); // Левый вертикальный
-  fillRect(14, 5, 2, 22, TILE_CORRIDOR); // Центральный вертикальный
-  fillRect(20, 8, 2, 19, TILE_CORRIDOR); // Правый вертикальный
+  fillRect(2, 8, 26, 2, TILE_CORRIDOR);
+  fillRect(2, 17, 26, 2, TILE_CORRIDOR);
+  fillRect(2, 25, 26, 2, TILE_CORRIDOR);
+  fillRect(8, 8, 2, 19, TILE_CORRIDOR);
+  fillRect(14, 5, 2, 22, TILE_CORRIDOR);
+  fillRect(20, 8, 2, 19, TILE_CORRIDOR);
 
-  // Зал спавна Призрака наверху по центру
   fillRect(13, 1, 4, 3, TILE_GHOST_ZONE);
   fillRect(14, 4, 2, 1, TILE_GHOST_ZONE);
 
-  // Комнаты и их двери
   for (const room of DORM_ROOMS) {
     fillRect(
       room.innerX,
@@ -304,12 +289,19 @@ export function worldToTile(x: number, y: number): TilePos {
   };
 }
 
+/**
+ * Проверка проходимости тайла с учётом:
+ * - запертых дверей (непроходимы),
+ * - пробитых дверей (`doorBroken = true` -> Охотник заходит внутрь!),
+ * - твёрдых построек внутри пробитой комнаты (Охотник должен обойти или сломать их!).
+ */
 export function isTileWalkable(
   col: number,
   row: number,
   dormRooms: Record<string, DormRoomState>,
   isGhost: boolean,
-  ghostAwake: boolean
+  ghostAwake: boolean,
+  ignoreBuildingsInRoomIndex = -1
 ): boolean {
   const t = getTileType(col, row);
   if (t === TILE_WALL) return false;
@@ -327,25 +319,38 @@ export function isTileWalkable(
     const roomIdx = DOOR_ROOM_OF_TILE[row * GRID_COLS + col];
     const rm = dormRooms[String(roomIdx)];
     if (!rm) return false;
-    // Запертая живая дверь непроходима для всех!
-    if (rm.locked && rm.alive) return false;
-    return true;
+    if (!rm.locked) return true;
+    if (!rm.alive) return true;
+    // Пробитая дверь пропускает Охотника внутрь комнаты
+    if (rm.doorBroken && isGhost) return true;
+    return false;
   }
 
   if (t === TILE_ROOM) {
     const roomIdx = ROOM_OF_TILE[row * GRID_COLS + col];
     const rm = dormRooms[String(roomIdx)];
     if (!rm) return false;
-    if (rm.locked && rm.alive) return false;
+    if (!rm.locked) return true;
+    if (!rm.alive) return true;
+    if (!rm.doorBroken || !isGhost) return false;
+
+    // Внутри пробитой комнаты постройки и сама живая кровать блокируют движение Охотника
+    if (ignoreBuildingsInRoomIndex !== roomIdx) {
+      const def = DORM_ROOMS[roomIdx];
+      if (col === def.bedTile.col && row === def.bedTile.row) {
+        return false;
+      }
+      const b = rm.tiles?.[tileKey(col, row)];
+      if (b && b.hp > 0) {
+        return false;
+      }
+    }
     return true;
   }
 
   return false;
 }
 
-/**
- * Плавное движение с коллизией и скольжением вдоль стен (ощущается как нативный мобильный стик).
- */
 export function moveWithCollision(
   x: number,
   y: number,
@@ -386,19 +391,18 @@ export function moveWithCollision(
 }
 
 /**
- * Быстрый BFS-поиск кратчайшего пути по сетке 30×34 (менее 0.1 мс).
- * Используется ИИ-ботами при забеге в комнаты и ИИ-Охотником при патрулировании и возврате на алтарь.
+ * BFS-поиск пути с возвратом полной цепочки тайлов до цели.
  */
-export function findNextWaypoint(
-  fromPos: WorldPos,
-  goalTile: TilePos,
+function bfsPathTiles(
+  start: TilePos,
+  goal: TilePos,
   dormRooms: Record<string, DormRoomState>,
   isGhost: boolean,
-  ghostAwake: boolean
-): WorldPos | null {
-  const start = worldToTile(fromPos.x, fromPos.y);
-  if (start.col === goalTile.col && start.row === goalTile.row) {
-    return tileToWorldCenter(goalTile);
+  ghostAwake: boolean,
+  ignoreBuildingsInRoomIndex = -1
+): TilePos[] | null {
+  if (start.col === goal.col && start.row === goal.row) {
+    return [goal];
   }
 
   const total = GRID_COLS * GRID_ROWS;
@@ -407,7 +411,7 @@ export function findNextWaypoint(
   const queue = new Int16Array(total);
 
   const startIdx = start.row * GRID_COLS + start.col;
-  const goalIdx = goalTile.row * GRID_COLS + goalTile.col;
+  const goalIdx = goal.row * GRID_COLS + goal.col;
 
   let head = 0;
   let tail = 0;
@@ -442,7 +446,14 @@ export function findNextWaypoint(
 
       if (
         nIdx === goalIdx ||
-        isTileWalkable(nc, nr, dormRooms, isGhost, ghostAwake)
+        isTileWalkable(
+          nc,
+          nr,
+          dormRooms,
+          isGhost,
+          ghostAwake,
+          ignoreBuildingsInRoomIndex
+        )
       ) {
         visited[nIdx] = 1;
         parent[nIdx] = curr;
@@ -453,13 +464,93 @@ export function findNextWaypoint(
 
   if (!found) return null;
 
-  // Отматываем путь обратно до первого шага после startIdx
-  let stepIdx = goalIdx;
-  while (parent[stepIdx] !== -1 && parent[stepIdx] !== startIdx) {
-    stepIdx = parent[stepIdx];
+  const path: TilePos[] = [];
+  let cur = goalIdx;
+  while (cur !== -1 && cur !== startIdx) {
+    const c = cur % GRID_COLS;
+    const r = (cur - c) / GRID_COLS;
+    path.push({ col: c, row: r });
+    cur = parent[cur];
+  }
+  path.reverse();
+  return path;
+}
+
+export function findNextWaypoint(
+  fromPos: WorldPos,
+  goalTile: TilePos,
+  dormRooms: Record<string, DormRoomState>,
+  isGhost: boolean,
+  ghostAwake: boolean
+): WorldPos | null {
+  const start = worldToTile(fromPos.x, fromPos.y);
+  const path = bfsPathTiles(start, goalTile, dormRooms, isGhost, ghostAwake);
+  if (!path || path.length === 0) return null;
+  return tileToWorldCenter(path[0]);
+}
+
+export interface BreachStepPlan {
+  /** Следующая точка для движения */
+  waypoint: WorldPos;
+  /** Препятствие, которое Охотник должен сломать, чтобы пройти дальше (null если путь чист до кровати) */
+  blockingBuildingTile: TilePos | null;
+}
+
+/**
+ * Умная навигация Охотника при прорыве комнаты с выбитой дверью:
+ * 1) Если к кровати можно пройти в обход построек — ведёт в обход.
+ * 2) Если игрок застроил проход турелями/баррикадами — находит кратчайший путь и указывает,
+ *    какую именно постройку Охотнику нужно сломать первой!
+ */
+export function planGhostBreachStep(
+  fromPos: WorldPos,
+  roomDef: DormRoomDef,
+  roomState: DormRoomState,
+  dormRooms: Record<string, DormRoomState>
+): BreachStepPlan | null {
+  const start = worldToTile(fromPos.x, fromPos.y);
+
+  // Сначала пробуем пройти к кровати без ломания построек
+  const clearPath = bfsPathTiles(
+    start,
+    roomDef.bedTile,
+    dormRooms,
+    true,
+    true,
+    -1
+  );
+
+  if (clearPath && clearPath.length > 0) {
+    return {
+      waypoint: tileToWorldCenter(clearPath[0]),
+      blockingBuildingTile: null,
+    };
   }
 
-  const stepCol = stepIdx % GRID_COLS;
-  const stepRow = (stepIdx - stepCol) / GRID_COLS;
-  return tileToWorldCenter({ col: stepCol, row: stepRow });
+  // Проход полностью перекрыт застройкой: строим кратчайший путь сквозь постройки этой комнаты
+  const smashPath = bfsPathTiles(
+    start,
+    roomDef.bedTile,
+    dormRooms,
+    true,
+    true,
+    roomDef.index
+  );
+
+  if (!smashPath || smashPath.length === 0) return null;
+
+  const tiles = roomState.tiles ?? {};
+  let firstBlocker: TilePos | null = null;
+  for (const step of smashPath) {
+    const b = tiles[tileKey(step.col, step.row)];
+    if (b && b.hp > 0) {
+      firstBlocker = step;
+      break;
+    }
+  }
+
+  return {
+    waypoint: tileToWorldCenter(smashPath[0]),
+    blockingBuildingTile: firstBlocker,
+  };
 }

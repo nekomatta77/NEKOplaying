@@ -18,17 +18,21 @@ import {
   Flame,
   Footprints,
   Gamepad2,
+  Gauge,
   Ghost,
   LocateFixed,
   LogOut,
+  Moon,
   Pickaxe,
   RadioTower,
   RefreshCw,
   RotateCcw,
   Shield,
+  ShieldAlert,
   Skull,
   Snowflake,
   Sparkles,
+  Swords,
   Trash2,
   Trophy,
   Undo2,
@@ -47,20 +51,31 @@ import { getServerNow } from '../../lib/firebase';
 import { getSortedPlayers } from '../../services/roomService';
 import {
   ATM_LEVELS,
+  BARRICADE_LEVELS,
   BED_LEVELS,
   BUILDING_CATALOG,
   CONSOLE_LEVELS,
   DOOR_LEVELS,
   FRIDGE_LEVELS,
+  HUNTER_UPGRADES,
   REPAIR_LEVELS,
+  SHIELD_LEVELS,
   THORNS_LEVELS,
+  TRAP_LEVELS,
   TURRET_LEVELS,
   countBuildingInRoom,
+  getBedMaxHp,
+  getBuildingMaxHp,
   getBuildingMeta,
-  getGhostStat,
+  getGhostBaseStat,
+  getGhostEffectiveDamage,
+  getGhostEffectiveMaxHp,
+  getHunterUpgradeCost,
+  getHunterUpgradeLevel,
   getRoomEnergyPerSec,
   getRoomGoldPerSec,
-  hasRoomAmplifier,
+  getRoomTurretDamageMult,
+  getRoomTurretFireRateMult,
 } from './catalog';
 import {
   DORM_ROOMS,
@@ -69,6 +84,7 @@ import {
   findNextWaypoint,
   getRoomIndexAtTile,
   moveWithCollision,
+  planGhostBreachStep,
   tileToWorldCenter,
   worldToTile,
 } from './map';
@@ -108,6 +124,8 @@ import {
   updateDormRoomFields,
 } from './sync';
 import {
+  BLOOD_MOON_DURATION_MS,
+  BLOOD_MOON_INTERVAL_MS,
   GHOST_DASH_COOLDOWN_MS,
   GHOST_DASH_DURATION_MS,
   GHOST_EMP_COOLDOWN_MS,
@@ -125,6 +143,7 @@ import {
   type DormRoomState,
   type HauntedDormMode,
   type HauntedDormState,
+  type HunterUpgradeStat,
   type WorldPos,
 } from './types';
 
@@ -145,6 +164,8 @@ function getBuildingIcon(type: BuildingType) {
   switch (type) {
     case 'turret':
       return Crosshair;
+    case 'barricade':
+      return ShieldAlert;
     case 'console':
       return Gamepad2;
     case 'mine':
@@ -162,8 +183,25 @@ function getBuildingIcon(type: BuildingType) {
     case 'trap':
       return Skull;
     case 'amplifier':
+      return Swords;
+    case 'overclock':
+      return Gauge;
+    case 'charm':
       return Sparkles;
   }
+}
+
+function isGhostInsideOrInDoorway(
+  ghostX: number,
+  ghostY: number,
+  roomIndex: number
+): boolean {
+  const tile = worldToTile(ghostX, ghostY);
+  if (getRoomIndexAtTile(tile.col, tile.row) === roomIndex) {
+    return true;
+  }
+  const doorCenter = tileToWorldCenter(DORM_ROOMS[roomIndex].doorTile);
+  return Math.hypot(ghostX - doorCenter.x, ghostY - doorCenter.y) < 34;
 }
 
 export function HauntedDormGame({
@@ -182,14 +220,14 @@ export function HauntedDormGame({
   const [nowTick, setNowTick] = useState<number>(() => getServerNow());
   const [selection, setSelection] = useState<DormSelection | null>(null);
   const [shopTab, setShopTab] = useState<BuildingCategory>('basic');
+  const [hunterTab, setHunterTab] = useState<'skills' | 'upgrades'>('skills');
   const [zoomOut, setZoomOut] = useState<boolean>(false);
   const [hostActionBusy, setHostActionBusy] = useState(false);
   const [nearBedRoomIdx, setNearBedRoomIdx] = useState<number | null>(null);
   const [sleepingBusy, setSleepingBusy] = useState(false);
   const [loadingSlow, setLoadingSlow] = useState(false);
 
-  // Локальный баланс игрока (для 0ms реакции магазина)
-  const [localGold, setLocalGold] = useState(25);
+  const [localGold, setLocalGold] = useState(30);
   const [localEnergy, setLocalEnergy] = useState(0);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -199,10 +237,9 @@ export function HauntedDormGame({
   const selectionRef = useRef<DormSelection | null>(null);
   const myRoomIdxRef = useRef<number | null>(null);
   const myRunnerRoomIdxRef = useRef<number | null>(null);
-  const localGoldRef = useRef(25);
+  const localGoldRef = useRef(30);
   const localEnergyRef = useRef(0);
 
-  // Камера и управление
   const cameraRef = useRef<CameraView>({
     x: tileToWorldCenter(PLAYER_SPAWN_CENTER).x,
     y: tileToWorldCenter(PLAYER_SPAWN_CENTER).y,
@@ -221,7 +258,6 @@ export function HauntedDormGame({
   });
   const keysPressedRef = useRef<Set<string>>(new Set());
 
-  // Сенсорный джойстик и панорамирование камеры
   const joystickRef = useRef<{
     pointerId: number | null;
     originX: number;
@@ -256,7 +292,6 @@ export function HauntedDormGame({
     moved: false,
   });
 
-  // Визуальные буферы 60 FPS
   const interpSurvivorsRef = useRef<Record<string, WorldPos>>({});
   const interpGhostRef = useRef<WorldPos>(tileToWorldCenter(GHOST_SPAWN_TILE));
   const projectilesRef = useRef<LocalProjectile[]>([]);
@@ -272,6 +307,7 @@ export function HauntedDormGame({
   const lastGhostAtkRef = useRef<number>(0);
   const lastGhostLvlRef = useRef<number>(1);
   const lastEmpFxRef = useRef<number>(0);
+  const lastBloodMoonSeenRef = useRef<number>(0);
   const lastResultSoundRef = useRef<number>(0);
   const projIdRef = useRef<number>(1);
 
@@ -280,7 +316,6 @@ export function HauntedDormGame({
   localGoldRef.current = localGold;
   localEnergyRef.current = localEnergy;
 
-  // Если gameState долго не приходит (например, старый кэш PWA), показываем кнопку обновления
   useEffect(() => {
     if (gameState) {
       setLoadingSlow(false);
@@ -310,7 +345,6 @@ export function HauntedDormGame({
     gameState?.phase !== 'finished' &&
     (isHunter || myActor?.state === 'running');
 
-  // Инициализация / сброс при старте нового матча
   useEffect(() => {
     if (!gameState) return;
     if (lastMatchStartRef.current === gameState.startedAt) return;
@@ -319,6 +353,7 @@ export function HauntedDormGame({
     lastGhostAtkRef.current = 0;
     lastGhostLvlRef.current = 1;
     lastEmpFxRef.current = 0;
+    lastBloodMoonSeenRef.current = 0;
     lastResultSoundRef.current = 0;
     projectilesRef.current = [];
     particlesRef.current = [];
@@ -350,11 +385,11 @@ export function HauntedDormGame({
     targetZoomRef.current = isHunter ? 0.92 : 1;
     setSelection(null);
     setNearBedRoomIdx(null);
-    setLocalGold(myRoom?.gold ?? 25);
+    setHunterTab('skills');
+    setLocalGold(myRoom?.gold ?? 30);
     setLocalEnergy(myRoom?.energy ?? 0);
   }, [gameState, isHunter, currentUid, myRoom?.gold, myRoom?.energy]);
 
-  // Клавиатура WASD / Стрелки для ПК
   useEffect(() => {
     const onDown = (e: KeyboardEvent) => {
       keysPressedRef.current.add(e.code);
@@ -404,7 +439,7 @@ export function HauntedDormGame({
     []
   );
 
-  // Накопление золота/энергии + HUD тик (раз в 250 мс)
+  // Локальное накопление золота/энергии + HUD тик (250 мс)
   useEffect(() => {
     if (!gameState || gameState.phase === 'finished') return;
     let lastTime = getServerNow();
@@ -421,7 +456,8 @@ export function HauntedDormGame({
       if (st && rIdx !== null) {
         const rm = st.dormRooms?.[String(rIdx)];
         if (rm && rm.locked && rm.alive) {
-          const gSec = getRoomGoldPerSec(rm);
+          const isBloodMoon = now < st.bloodMoonUntil;
+          const gSec = getRoomGoldPerSec(rm, isBloodMoon);
           const eSec = getRoomEnergyPerSec(rm);
           if (gSec > 0) setLocalGold((g) => g + gSec * dt);
           if (eSec > 0) setLocalEnergy((e) => e + eSec * dt);
@@ -441,7 +477,7 @@ export function HauntedDormGame({
     return () => window.clearInterval(id);
   }, [gameState?.startedAt, gameState?.phase, room.code]);
 
-  // Звук и спецэффекты от действий Охотника на всех клиентах
+  // Звуки и частицы от атак Охотника (по дверям, постройкам и кроватям) + Кровавая луна
   useEffect(() => {
     if (!gameState) return;
     const g = gameState.ghost;
@@ -451,13 +487,15 @@ export function HauntedDormGame({
       playDormDoorHitSound();
       if (g.targetRoomIndex !== null) {
         doorShakesRef.current[g.targetRoomIndex] = 1;
-        const def = DORM_ROOMS[g.targetRoomIndex];
-        if (def) {
-          const dp = tileToWorldCenter(def.doorTile);
-          spawnBurst(dp.x, dp.y, '#FBBF24', 8);
-          const dmg = getGhostStat(g.level, gameState.mode).damage;
-          spawnFloatText(dp.x, dp.y - 16, `-${dmg}`, '#FB7185');
-        }
+      }
+      spawnBurst(g.lastAttackX, g.lastAttackY, '#FBBF24', 8);
+      if (g.lastAttackDmg > 0) {
+        spawnFloatText(
+          g.lastAttackX,
+          g.lastAttackY - 16,
+          `-${g.lastAttackDmg}`,
+          '#FB7185'
+        );
       }
     }
 
@@ -474,14 +512,25 @@ export function HauntedDormGame({
       empRingsRef.current.push({ x: g.x, y: g.y, progress: 0 });
       spawnFloatText(g.x, g.y - 40, 'ЭМИ-УДАР!', '#38BDF8');
     }
+
+    if (
+      gameState.bloodMoonUntil > lastBloodMoonSeenRef.current &&
+      getServerNow() < gameState.bloodMoonUntil
+    ) {
+      lastBloodMoonSeenRef.current = gameState.bloodMoonUntil;
+      playDormRoarSound();
+    }
   }, [
     gameState?.ghost.lastAttackAt,
+    gameState?.ghost.lastAttackX,
+    gameState?.ghost.lastAttackY,
+    gameState?.ghost.lastAttackDmg,
     gameState?.ghost.level,
     gameState?.ghost.lastEmpFxAt,
     gameState?.ghost.targetRoomIndex,
     gameState?.ghost.x,
     gameState?.ghost.y,
-    gameState?.mode,
+    gameState?.bloodMoonUntil,
     spawnBurst,
     spawnFloatText,
   ]);
@@ -500,7 +549,7 @@ export function HauntedDormGame({
     else playDormLoseSound();
   }, [gameState, isHunter, myRoom?.alive]);
 
-  // Если игрока вытолкнуло из комнаты, которую только что успел занять соперник
+  // Выталкивание из чужой комнаты, если соперник успел её запереть раньше
   useEffect(() => {
     if (!gameState || isHunter || myActor?.state !== 'running') return;
     const pos = localActorPosRef.current;
@@ -524,7 +573,7 @@ export function HauntedDormGame({
   }, [gameState?.dormRooms, isHunter, myActor?.state, currentUid, room.code]);
 
   // =========================================================================
-  // АВТОРИТАТИВНАЯ СИМУЛЯЦИЯ ХОСТА (250 мс: Боты, Охотник, Турели, Спецздания)
+  // АВТОРИТАТИВНАЯ СИМУЛЯЦИЯ ХОСТА (250 мс: Прорыв комнат, Прокачка Охотника, Кровавая луна)
   // =========================================================================
   useEffect(() => {
     if (!isHost) return;
@@ -545,7 +594,7 @@ export function HauntedDormGame({
       const isNightmare = st.mode === 'nightmare';
       const isHumanHunter = st.mode === 'hunter' && Boolean(st.hunterUid);
 
-      // 1. Бег ИИ-ботов по коридорам к свободным комнатам
+      // 1. Бег ИИ-ботов к свободным комнатам
       const freeRoomsList = DORM_ROOMS.filter(
         (d) => !dormRooms[String(d.index)]?.locked
       );
@@ -595,6 +644,7 @@ export function HauntedDormGame({
             updates[`dormRooms/${targetIdx}/ownerAvatar`] = actor.avatar;
             updates[`dormRooms/${targetIdx}/isBot`] = true;
             updates[`dormRooms/${targetIdx}/locked`] = true;
+            updates[`dormRooms/${targetIdx}/doorBroken`] = false;
             updates[`dormRooms/${targetIdx}/alive`] = true;
 
             updates[`survivors/${actor.uid}/state`] = 'sleeping';
@@ -632,7 +682,7 @@ export function HauntedDormGame({
         }
       });
 
-      // 2. Переход prep -> playing (по таймеру или ускорение до 3с, когда все легли спать)
+      // 2. Переход prep -> playing
       const allRunners = Object.values(survivors).filter(
         (a) => Boolean(a) && a.state === 'running'
       );
@@ -648,6 +698,7 @@ export function HauntedDormGame({
           updates.prepEndsAt = newStart;
           updates.startedAt = newStart;
           updates.endsAt = newStart + (st.endsAt - st.startedAt);
+          updates.nextBloodMoonAt = newStart + BLOOD_MOON_INTERVAL_MS;
         }
         if (Object.keys(updates).length > 0) {
           void pushHostTick(room.code, updates);
@@ -671,6 +722,15 @@ export function HauntedDormGame({
         return;
       }
 
+      // 4. Событие «Кровавая луна» (каждые 70 сек на 18 сек)
+      let bloodMoonUntil = st.bloodMoonUntil;
+      if (now >= st.nextBloodMoonAt && now >= st.bloodMoonUntil) {
+        bloodMoonUntil = now + BLOOD_MOON_DURATION_MS;
+        updates.bloodMoonUntil = bloodMoonUntil;
+        updates.nextBloodMoonAt = now + BLOOD_MOON_INTERVAL_MS;
+      }
+      const isBloodMoon = now < bloodMoonUntil;
+
       const livingLockedRooms = Object.values(dormRooms).filter(
         (r) => Boolean(r) && r.locked && r.alive
       );
@@ -684,6 +744,30 @@ export function HauntedDormGame({
         });
         return;
       }
+
+      // Пассивный прирост Душ для Охотника (+3/с)
+      ghost.souls = Math.round(((ghost.souls ?? 0) + 3 * DT) * 10) / 10;
+
+      // Хелпер: прокачка уровня Охотника через XP
+      const grantGhostXpAndSouls = (xpGain: number, soulsGain: number) => {
+        ghost.xp += xpGain;
+        ghost.souls = Math.round((ghost.souls + soulsGain) * 10) / 10;
+
+        let curStat = getGhostBaseStat(ghost.level, st.mode);
+        while (ghost.level < 12 && ghost.xp >= curStat.xpToNext) {
+          ghost.xp -= curStat.xpToNext;
+          ghost.level += 1;
+          const nextMaxHp = getGhostEffectiveMaxHp(
+            ghost.level,
+            ghost.hpUpgrades,
+            st.mode
+          );
+          const hpDelta = Math.max(0, nextMaxHp - ghost.maxHp);
+          ghost.maxHp = nextMaxHp;
+          ghost.hp = Math.min(nextMaxHp, ghost.hp + hpDelta + Math.round(nextMaxHp * 0.18));
+          curStat = getGhostBaseStat(ghost.level, st.mode);
+        }
+      };
 
       const isRaging = now < ghost.rageUntil;
       const isDashing = now < ghost.dashUntil;
@@ -705,67 +789,157 @@ export function HauntedDormGame({
         });
       };
 
-      const attackRoomDoor = (targetRoom: DormRoomState) => {
-        const tiles = targetRoom.tiles ?? {};
-        let hasFridgeLevel = 0;
-        let hasThornsLevel = 0;
-        let hasShield = false;
-        let hasTrap = false;
+      const getGhostAttackCooldownMs = (): number => {
+        let cd = isNightmare ? 840 : 980;
+        cd /= 1 + (ghost.speedUpgrades ?? 0) * 0.08;
+        if (isRaging) cd *= 0.56;
+        if (now < ghost.slowUntil) cd *= 1 + ghost.slowFactor;
+        return Math.max(320, cd);
+      };
 
+      // Считывает пассивные ловушки комнаты (Холодильник, Разрядник, Щит, Капкан, Оберег)
+      const inspectRoomDefenses = (rm: DormRoomState) => {
+        const tiles = rm.tiles ?? {};
+        let fridgeLvl = 0;
+        let thornsLvl = 0;
+        let shieldLvl = 0;
+        let trapLvl = 0;
+        let hasCharm = false;
         Object.values(tiles).forEach((b) => {
-          if (!b) return;
-          if (b.type === 'fridge') hasFridgeLevel = Math.max(hasFridgeLevel, b.level);
-          if (b.type === 'thorns') hasThornsLevel = Math.max(hasThornsLevel, b.level);
-          if (b.type === 'shield') hasShield = true;
-          if (b.type === 'trap') hasTrap = true;
+          if (!b || b.hp <= 0) return;
+          if (b.type === 'fridge') fridgeLvl = Math.max(fridgeLvl, b.level);
+          if (b.type === 'thorns') thornsLvl = Math.max(thornsLvl, b.level);
+          if (b.type === 'shield') shieldLvl = Math.max(shieldLvl, b.level);
+          if (b.type === 'trap') trapLvl = Math.max(trapLvl, b.level);
+          if (b.type === 'charm') hasCharm = true;
         });
+        return { fridgeLvl, thornsLvl, shieldLvl, trapLvl, hasCharm };
+      };
 
-        if (hasFridgeLevel > 0) {
-          const fStat = FRIDGE_LEVELS[Math.min(FRIDGE_LEVELS.length - 1, hasFridgeLevel - 1)];
+      // Удар Охотника по запертой двери (при 0 HP дверь ЛОМАЕТСЯ, игрок НЕ умирает!)
+      const attackRoomDoor = (targetRoom: DormRoomState) => {
+        const { fridgeLvl, thornsLvl, shieldLvl, trapLvl, hasCharm } =
+          inspectRoomDefenses(targetRoom);
+
+        if (fridgeLvl > 0) {
+          const fStat = FRIDGE_LEVELS[Math.min(FRIDGE_LEVELS.length - 1, fridgeLvl - 1)];
           ghost.slowUntil = now + 2400;
           ghost.slowFactor = Math.max(ghost.slowFactor, fStat.value / 100);
         }
 
-        if (hasTrap && now >= targetRoom.trapCooldownUntil) {
-          ghost.stunUntil = now + 2000;
+        if (trapLvl > 0 && now >= targetRoom.trapCooldownUntil) {
+          const trStat = TRAP_LEVELS[Math.min(TRAP_LEVELS.length - 1, trapLvl - 1)];
+          ghost.stunUntil = now + Math.round(trStat.value * 1000);
           updates[`dormRooms/${targetRoom.index}/trapCooldownUntil`] = now + 18_000;
           return;
         }
 
-        let atkCd = isNightmare ? 820 : 980;
-        if (isRaging) atkCd *= 0.55;
-        if (now < ghost.slowUntil) atkCd *= 1 + ghost.slowFactor;
-
-        if (now - ghost.lastAttackAt < atkCd) return;
+        if (now - ghost.lastAttackAt < getGhostAttackCooldownMs()) return;
+        const doorCenter = tileToWorldCenter(DORM_ROOMS[targetRoom.index].doorTile);
         ghost.lastAttackAt = now;
+        ghost.lastAttackX = doorCenter.x;
+        ghost.lastAttackY = doorCenter.y;
 
         if (now < targetRoom.shieldUntil) {
+          ghost.lastAttackDmg = 0;
           return;
         }
 
-        const gStat = getGhostStat(ghost.level, st.mode);
-        const nextHp = Math.max(0, targetRoom.doorHp - gStat.damage);
+        const dmg = getGhostEffectiveDamage(ghost, st.mode, isBloodMoon);
+        ghost.lastAttackDmg = dmg;
+        const nextHp = Math.max(0, targetRoom.doorHp - dmg);
 
+        // Автоактивация Энергощита при падении HP двери ниже 30%
         if (
-          hasShield &&
+          shieldLvl > 0 &&
           nextHp > 0 &&
           nextHp / targetRoom.doorMaxHp <= 0.3 &&
           now >= targetRoom.shieldCooldownUntil
         ) {
-          updates[`dormRooms/${targetRoom.index}/shieldUntil`] = now + 3000;
+          const shStat = SHIELD_LEVELS[Math.min(SHIELD_LEVELS.length - 1, shieldLvl - 1)];
+          updates[`dormRooms/${targetRoom.index}/shieldUntil`] =
+            now + Math.round(shStat.value * 1000);
           updates[`dormRooms/${targetRoom.index}/shieldCooldownUntil`] = now + 28_000;
         }
 
-        if (hasThornsLevel > 0) {
-          const tStat = THORNS_LEVELS[Math.min(THORNS_LEVELS.length - 1, hasThornsLevel - 1)];
-          const reflect = Math.round(tStat.value + gStat.damage * 0.25);
+        if (thornsLvl > 0) {
+          const thStat = THORNS_LEVELS[Math.min(THORNS_LEVELS.length - 1, thornsLvl - 1)];
+          const reflect = Math.round(thStat.value + dmg * 0.22);
           ghost.hp = Math.max(0, ghost.hp - reflect);
         }
 
         updates[`dormRooms/${targetRoom.index}/doorHp`] = nextHp;
+        grantGhostXpAndSouls(12, 4);
 
-        ghost.xp += 14;
+        // Дверь сломана -> комната пробита! Охотник теперь должен зайти внутрь и добраться до кровати!
         if (nextHp <= 0) {
+          updates[`dormRooms/${targetRoom.index}/doorBroken`] = true;
+          grantGhostXpAndSouls(30, 22);
+
+          // Святой оберег: отбрасывает и оглушает Охотника на 3.5 сек при проломе двери
+          if (hasCharm && now >= targetRoom.charmCooldownUntil) {
+            updates[`dormRooms/${targetRoom.index}/charmCooldownUntil`] =
+              now + 35_000;
+            ghost.stunUntil = now + 3500;
+            const outPos = tileToWorldCenter(DORM_ROOMS[targetRoom.index].outsideTile);
+            ghost.x = outPos.x;
+            ghost.y = outPos.y;
+          } else {
+            ghost.aiState = 'breaching_room';
+          }
+        }
+      };
+
+      // Удар Охотника по постройке-препятствию внутри пробитой комнаты
+      const attackRoomBuilding = (
+        targetRoom: DormRoomState,
+        col: number,
+        row: number
+      ) => {
+        const k = tileKey(col, row);
+        const b = targetRoom.tiles?.[k];
+        if (!b || b.hp <= 0) return;
+
+        if (now - ghost.lastAttackAt < getGhostAttackCooldownMs()) return;
+        const pos = tileToWorldCenter({ col, row });
+        const dmg = getGhostEffectiveDamage(ghost, st.mode, isBloodMoon);
+        ghost.lastAttackAt = now;
+        ghost.lastAttackX = pos.x;
+        ghost.lastAttackY = pos.y;
+        ghost.lastAttackDmg = dmg;
+
+        const { thornsLvl } = inspectRoomDefenses(targetRoom);
+        if (thornsLvl > 0) {
+          const thStat = THORNS_LEVELS[Math.min(THORNS_LEVELS.length - 1, thornsLvl - 1)];
+          ghost.hp = Math.max(0, ghost.hp - Math.round(thStat.value * 0.6));
+        }
+
+        const nextHp = Math.max(0, b.hp - dmg);
+        if (nextHp <= 0) {
+          updates[`dormRooms/${targetRoom.index}/tiles/${k}`] = null;
+          grantGhostXpAndSouls(26, 25);
+          // Бонус отхила за разрушение постройки
+          ghost.hp = Math.min(ghost.maxHp, ghost.hp + Math.round(ghost.maxHp * 0.06));
+        } else {
+          updates[`dormRooms/${targetRoom.index}/tiles/${k}/hp`] = nextHp;
+          grantGhostXpAndSouls(10, 5);
+        }
+      };
+
+      // Удар Охотника по кровати — финал прорыва комнаты!
+      const attackRoomBed = (targetRoom: DormRoomState) => {
+        if (now - ghost.lastAttackAt < getGhostAttackCooldownMs()) return;
+        const bedPos = tileToWorldCenter(DORM_ROOMS[targetRoom.index].bedTile);
+        const dmg = getGhostEffectiveDamage(ghost, st.mode, isBloodMoon);
+        ghost.lastAttackAt = now;
+        ghost.lastAttackX = bedPos.x;
+        ghost.lastAttackY = bedPos.y;
+        ghost.lastAttackDmg = dmg;
+
+        const nextBedHp = Math.max(0, targetRoom.bedHp - dmg);
+        updates[`dormRooms/${targetRoom.index}/bedHp`] = nextBedHp;
+
+        if (nextBedHp <= 0) {
           updates[`dormRooms/${targetRoom.index}/alive`] = false;
           updates[`dormRooms/${targetRoom.index}/survivedSec`] = Math.max(
             1,
@@ -774,28 +948,50 @@ export function HauntedDormGame({
           if (targetRoom.ownerUid && survivors[targetRoom.ownerUid]) {
             updates[`survivors/${targetRoom.ownerUid}/state`] = 'dead';
           }
-          ghost.xp += 95;
+          grantGhostXpAndSouls(110, 120);
+          ghost.hp = Math.min(ghost.maxHp, ghost.hp + Math.round(ghost.maxHp * 0.14));
           ghost.targetRoomIndex = null;
           ghost.aiState = 'patrol';
-        }
-
-        const curStat = getGhostStat(ghost.level, st.mode);
-        if (ghost.level < 12 && ghost.xp >= curStat.xpToNext) {
-          ghost.xp -= curStat.xpToNext;
-          ghost.level += 1;
-          const nextStat = getGhostStat(ghost.level, st.mode);
-          const hpGain = nextStat.maxHp - ghost.maxHp;
-          ghost.maxHp = nextStat.maxHp;
-          ghost.hp = Math.min(
-            nextStat.maxHp,
-            ghost.hp + hpGain + nextStat.maxHp * 0.2
-          );
+        } else {
+          grantGhostXpAndSouls(14, 6);
         }
       };
 
-      // 4. Охотник (игрок vs ИИ)
+      // 5. Логика Охотника (игрок-Охотник с прокачкой vs ИИ-Охотник)
       if (isHumanHunter && st.hunterInput) {
         const hi = st.hunterInput;
+
+        // Покупка улучшений игроком-Охотником за Души
+        if (
+          hi.upgradeStat &&
+          hi.upgradeRequestedAt > (ghost.lastUpgradeProcessedAt ?? 0)
+        ) {
+          ghost.lastUpgradeProcessedAt = hi.upgradeRequestedAt;
+          const curLvl = getHunterUpgradeLevel(ghost, hi.upgradeStat);
+          const cost = getHunterUpgradeCost(hi.upgradeStat, curLvl);
+          if (cost !== null && ghost.souls >= cost) {
+            ghost.souls = Math.round((ghost.souls - cost) * 10) / 10;
+            if (hi.upgradeStat === 'dmg') {
+              ghost.dmgUpgrades = curLvl + 1;
+            } else if (hi.upgradeStat === 'speed') {
+              ghost.speedUpgrades = curLvl + 1;
+            } else if (hi.upgradeStat === 'hp') {
+              ghost.hpUpgrades = curLvl + 1;
+              const nextMax = getGhostEffectiveMaxHp(
+                ghost.level,
+                ghost.hpUpgrades,
+                st.mode
+              );
+              const delta = Math.max(0, nextMax - ghost.maxHp);
+              ghost.maxHp = nextMax;
+              ghost.hp = Math.min(
+                nextMax,
+                ghost.hp + delta + Math.round(nextMax * 0.2)
+              );
+            }
+          }
+        }
+
         if (!isStunned) {
           ghost.x = hi.x;
           ghost.y = hi.y;
@@ -826,36 +1022,95 @@ export function HauntedDormGame({
           ghost.dashUntil = now + GHOST_DASH_DURATION_MS;
         }
 
+        // Отхил на алтаре наверху
         const altarCenter = tileToWorldCenter(GHOST_SPAWN_TILE);
-        if (Math.hypot(ghost.x - (altarCenter.x + 22), ghost.y - altarCenter.y) <= 75) {
+        if (
+          Math.hypot(ghost.x - (altarCenter.x + 22), ghost.y - altarCenter.y) <= 78
+        ) {
           ghost.aiState = 'healing';
           ghost.hp = Math.min(ghost.maxHp, ghost.hp + ghost.maxHp * 0.14 * DT);
         } else {
           ghost.aiState = 'patrol';
         }
 
+        // Авто-атака игрока-Охотника по ближайшей цели:
+        // 1) Кровать в пробитой комнате -> 2) Постройка в пробитой комнате -> 3) Запертая дверь
         if (!isStunned) {
-          let hitDoorRoom: DormRoomState | null = null;
+          let acted = false;
+
           for (const rm of livingLockedRooms) {
+            if (!rm.doorBroken) continue;
             const def = DORM_ROOMS[rm.index];
-            const dp = tileToWorldCenter(def.doorTile);
-            if (Math.hypot(dp.x - ghost.x, dp.y - ghost.y) <= 58) {
-              hitDoorRoom = rm;
+            const bedPos = tileToWorldCenter(def.bedTile);
+            if (Math.hypot(bedPos.x - ghost.x, bedPos.y - ghost.y) <= 58) {
+              ghost.targetRoomIndex = rm.index;
+              ghost.aiState = 'breaching_room';
+              attackRoomBed(rm);
+              acted = true;
               break;
             }
           }
-          if (hitDoorRoom) {
-            ghost.targetRoomIndex = hitDoorRoom.index;
-            ghost.aiState = 'attacking_door';
-            attackRoomDoor(hitDoorRoom);
-          } else {
+
+          if (!acted) {
+            let bestBuilding: {
+              rm: DormRoomState;
+              col: number;
+              row: number;
+              dist: number;
+            } | null = null;
+
+            for (const rm of livingLockedRooms) {
+              if (!rm.doorBroken) continue;
+              const tiles = rm.tiles ?? {};
+              Object.entries(tiles).forEach(([tk, b]) => {
+                if (!b || b.hp <= 0) return;
+                const [cs, rs] = tk.split('_');
+                const col = Number(cs);
+                const row = Number(rs);
+                const bp = tileToWorldCenter({ col, row });
+                const dist = Math.hypot(bp.x - ghost.x, bp.y - ghost.y);
+                if (dist <= 56 && (!bestBuilding || dist < bestBuilding.dist)) {
+                  bestBuilding = { rm, col, row, dist };
+                }
+              });
+            }
+
+            if (bestBuilding) {
+              const target = bestBuilding as {
+                rm: DormRoomState;
+                col: number;
+                row: number;
+              };
+              ghost.targetRoomIndex = target.rm.index;
+              ghost.aiState = 'breaching_room';
+              attackRoomBuilding(target.rm, target.col, target.row);
+              acted = true;
+            }
+          }
+
+          if (!acted) {
+            for (const rm of livingLockedRooms) {
+              if (rm.doorBroken) continue;
+              const dp = tileToWorldCenter(DORM_ROOMS[rm.index].doorTile);
+              if (Math.hypot(dp.x - ghost.x, dp.y - ghost.y) <= 58) {
+                ghost.targetRoomIndex = rm.index;
+                ghost.aiState = 'attacking_door';
+                attackRoomDoor(rm);
+                acted = true;
+                break;
+              }
+            }
+          }
+
+          if (!acted) {
             ghost.targetRoomIndex = null;
           }
         }
       } else {
+        // ИИ-Охотник
         const hpRatio = ghost.hp / ghost.maxHp;
         if (
-          hpRatio < 0.3 &&
+          hpRatio < 0.28 &&
           ghost.aiState !== 'retreating' &&
           ghost.aiState !== 'healing'
         ) {
@@ -866,8 +1121,9 @@ export function HauntedDormGame({
           ghost.aiState = 'patrol';
         }
 
-        let moveSpeed = isNightmare ? 148 : 122;
-        if (isRaging) moveSpeed *= 1.28;
+        let moveSpeed = isNightmare ? 142 : 118;
+        if (isBloodMoon) moveSpeed *= 1.12;
+        if (isRaging) moveSpeed *= 1.26;
         if (isDashing) moveSpeed *= 1.5;
         if (isSlowed) moveSpeed *= 1 - Math.min(0.5, ghost.slowFactor);
 
@@ -876,7 +1132,7 @@ export function HauntedDormGame({
         } else if (ghost.aiState === 'retreating' || ghost.aiState === 'healing') {
           const altarPos = tileToWorldCenter(GHOST_SPAWN_TILE);
           const dist = Math.hypot(altarPos.x - ghost.x, altarPos.y - ghost.y);
-          if (dist <= 22) {
+          if (dist <= 24) {
             ghost.aiState = 'healing';
             ghost.moving = false;
             ghost.hp = Math.min(ghost.maxHp, ghost.hp + ghost.maxHp * 0.14 * DT);
@@ -900,6 +1156,7 @@ export function HauntedDormGame({
             }
           }
         } else {
+          // 1. Ловим незапертых бегунов
           const nearestRunner =
             livingRunners.length > 0
               ? [...livingRunners].sort(
@@ -911,14 +1168,13 @@ export function HauntedDormGame({
 
           if (
             nearestRunner &&
-            Math.hypot(nearestRunner.x - ghost.x, nearestRunner.y - ghost.y) < 340
+            Math.hypot(nearestRunner.x - ghost.x, nearestRunner.y - ghost.y) < 320
           ) {
             ghost.aiState = 'hunting_runner';
             ghost.targetRunnerUid = nearestRunner.uid;
-            const targetTile = worldToTile(nearestRunner.x, nearestRunner.y);
             const wp = findNextWaypoint(
               { x: ghost.x, y: ghost.y },
-              targetTile,
+              worldToTile(nearestRunner.x, nearestRunner.y),
               dormRooms,
               true,
               true
@@ -927,20 +1183,23 @@ export function HauntedDormGame({
               const dx = wp.x - ghost.x;
               const dy = wp.y - ghost.y;
               const d = Math.hypot(dx, dy) || 1;
-              const step = Math.min(d, moveSpeed * 1.08 * DT);
+              const step = Math.min(d, moveSpeed * 1.06 * DT);
               ghost.x = Math.round(ghost.x + (dx / d) * step);
               ghost.y = Math.round(ghost.y + (dy / d) * step);
               ghost.moving = true;
               if (Math.abs(dx) > 0.5) ghost.facing = dx < 0 ? 'left' : 'right';
             }
           } else {
+            // 2. Выбираем комнату-цель (приоритет уже пробитой комнате, если есть)
             let currentTarget =
               ghost.targetRoomIndex !== null
                 ? dormRooms[String(ghost.targetRoomIndex)]
                 : null;
 
             if (!currentTarget || !currentTarget.locked || !currentTarget.alive) {
-              const sorted = [...livingLockedRooms].sort((a, b) => {
+              const breached = livingLockedRooms.filter((r) => r.doorBroken);
+              const pool = breached.length > 0 ? breached : livingLockedRooms;
+              const sorted = [...pool].sort((a, b) => {
                 const pa = tileToWorldCenter(DORM_ROOMS[a.index].outsideTile);
                 const pb = tileToWorldCenter(DORM_ROOMS[b.index].outsideTile);
                 return (
@@ -950,7 +1209,7 @@ export function HauntedDormGame({
               });
               if (sorted.length > 0) {
                 const pick =
-                  sorted.length > 1 && Math.random() < 0.35
+                  sorted.length > 1 && breached.length === 0 && Math.random() < 0.35
                     ? sorted[1]
                     : sorted[0];
                 ghost.targetRoomIndex = pick.index;
@@ -960,53 +1219,122 @@ export function HauntedDormGame({
 
             if (currentTarget) {
               const def = DORM_ROOMS[currentTarget.index];
-              const goalPos = tileToWorldCenter(def.outsideTile);
-              const dist = Math.hypot(goalPos.x - ghost.x, goalPos.y - ghost.y);
 
-              if (dist <= 18) {
-                ghost.x = Math.round(goalPos.x);
-                ghost.y = Math.round(goalPos.y);
-                ghost.moving = false;
-                ghost.aiState = 'attacking_door';
-                const doorCenter = tileToWorldCenter(def.doorTile);
-                if (Math.abs(doorCenter.x - ghost.x) > 2) {
-                  ghost.facing = doorCenter.x < ghost.x ? 'left' : 'right';
-                }
+              if (currentTarget.doorBroken) {
+                // ПРОРЫВ ВНУТРЬ КОМНАТЫ: ломаем преграды по пути и добиваем кровать!
+                ghost.aiState = 'breaching_room';
+                const bedPos = tileToWorldCenter(def.bedTile);
+                const distToBed = Math.hypot(bedPos.x - ghost.x, bedPos.y - ghost.y);
 
-                if (
-                  now - ghost.lastRageAt >= (isNightmare ? 16_000 : 24_000) &&
-                  Math.random() < 0.14
-                ) {
-                  ghost.lastRageAt = now;
-                  ghost.rageUntil = now + 5500;
-                }
-                if (
-                  ghost.level >= 3 &&
-                  now - ghost.lastEmpAt >= (isNightmare ? 22_000 : 30_000) &&
-                  Math.random() < 0.12
-                ) {
-                  triggerEmp();
-                }
+                if (distToBed <= 54) {
+                  ghost.moving = false;
+                  if (Math.abs(bedPos.x - ghost.x) > 2) {
+                    ghost.facing = bedPos.x < ghost.x ? 'left' : 'right';
+                  }
+                  attackRoomBed(currentTarget);
+                } else {
+                  const plan = planGhostBreachStep(
+                    { x: ghost.x, y: ghost.y },
+                    def,
+                    currentTarget,
+                    dormRooms
+                  );
 
-                attackRoomDoor(currentTarget);
+                  if (plan) {
+                    if (plan.blockingBuildingTile) {
+                      const bp = tileToWorldCenter(plan.blockingBuildingTile);
+                      const distToBlock = Math.hypot(
+                        bp.x - ghost.x,
+                        bp.y - ghost.y
+                      );
+                      if (distToBlock <= 54) {
+                        ghost.moving = false;
+                        if (Math.abs(bp.x - ghost.x) > 2) {
+                          ghost.facing = bp.x < ghost.x ? 'left' : 'right';
+                        }
+                        attackRoomBuilding(
+                          currentTarget,
+                          plan.blockingBuildingTile.col,
+                          plan.blockingBuildingTile.row
+                        );
+                      } else {
+                        const dx = plan.waypoint.x - ghost.x;
+                        const dy = plan.waypoint.y - ghost.y;
+                        const d = Math.hypot(dx, dy) || 1;
+                        const step = Math.min(d, moveSpeed * DT);
+                        ghost.x = Math.round(ghost.x + (dx / d) * step);
+                        ghost.y = Math.round(ghost.y + (dy / d) * step);
+                        ghost.moving = true;
+                        if (Math.abs(dx) > 0.5) {
+                          ghost.facing = dx < 0 ? 'left' : 'right';
+                        }
+                      }
+                    } else {
+                      const dx = plan.waypoint.x - ghost.x;
+                      const dy = plan.waypoint.y - ghost.y;
+                      const d = Math.hypot(dx, dy) || 1;
+                      const step = Math.min(d, moveSpeed * DT);
+                      ghost.x = Math.round(ghost.x + (dx / d) * step);
+                      ghost.y = Math.round(ghost.y + (dy / d) * step);
+                      ghost.moving = true;
+                      if (Math.abs(dx) > 0.5) {
+                        ghost.facing = dx < 0 ? 'left' : 'right';
+                      }
+                    }
+                  }
+                }
               } else {
-                ghost.aiState = 'chasing_door';
-                const wp = findNextWaypoint(
-                  { x: ghost.x, y: ghost.y },
-                  def.outsideTile,
-                  dormRooms,
-                  true,
-                  true
-                );
-                if (wp) {
-                  const dx = wp.x - ghost.x;
-                  const dy = wp.y - ghost.y;
-                  const d = Math.hypot(dx, dy) || 1;
-                  const step = Math.min(d, moveSpeed * DT);
-                  ghost.x = Math.round(ghost.x + (dx / d) * step);
-                  ghost.y = Math.round(ghost.y + (dy / d) * step);
-                  ghost.moving = true;
-                  if (Math.abs(dx) > 0.5) ghost.facing = dx < 0 ? 'left' : 'right';
+                // Подход к запертой двери и осада
+                const goalPos = tileToWorldCenter(def.outsideTile);
+                const dist = Math.hypot(goalPos.x - ghost.x, goalPos.y - ghost.y);
+
+                if (dist <= 18) {
+                  ghost.x = Math.round(goalPos.x);
+                  ghost.y = Math.round(goalPos.y);
+                  ghost.moving = false;
+                  ghost.aiState = 'attacking_door';
+                  const doorCenter = tileToWorldCenter(def.doorTile);
+                  if (Math.abs(doorCenter.x - ghost.x) > 2) {
+                    ghost.facing = doorCenter.x < ghost.x ? 'left' : 'right';
+                  }
+
+                  if (
+                    now - ghost.lastRageAt >= (isNightmare ? 16_000 : 25_000) &&
+                    Math.random() < 0.14
+                  ) {
+                    ghost.lastRageAt = now;
+                    ghost.rageUntil = now + 5500;
+                  }
+                  if (
+                    ghost.level >= 3 &&
+                    now - ghost.lastEmpAt >= (isNightmare ? 22_000 : 30_000) &&
+                    Math.random() < 0.12
+                  ) {
+                    triggerEmp();
+                  }
+
+                  attackRoomDoor(currentTarget);
+                } else {
+                  ghost.aiState = 'chasing_door';
+                  const wp = findNextWaypoint(
+                    { x: ghost.x, y: ghost.y },
+                    def.outsideTile,
+                    dormRooms,
+                    true,
+                    true
+                  );
+                  if (wp) {
+                    const dx = wp.x - ghost.x;
+                    const dy = wp.y - ghost.y;
+                    const d = Math.hypot(dx, dy) || 1;
+                    const step = Math.min(d, moveSpeed * DT);
+                    ghost.x = Math.round(ghost.x + (dx / d) * step);
+                    ghost.y = Math.round(ghost.y + (dy / d) * step);
+                    ghost.moving = true;
+                    if (Math.abs(dx) > 0.5) {
+                      ghost.facing = dx < 0 ? 'left' : 'right';
+                    }
+                  }
                 }
               }
             }
@@ -1014,30 +1342,31 @@ export function HauntedDormGame({
         }
       }
 
-      // 5. Проверка поимки неприкрытых бегунов Охотником
+      // 6. Поимка неприкрытых бегунов Охотником
       if (!isStunned) {
         for (const runner of livingRunners) {
           if (Math.hypot(runner.x - ghost.x, runner.y - ghost.y) <= 28) {
             updates[`survivors/${runner.uid}/state`] = 'dead';
             updates[`survivors/${runner.uid}/moving`] = false;
-            ghost.xp += 75;
+            grantGhostXpAndSouls(85, 110);
           }
         }
       }
 
-      // 6. Стрельба турелей, автопочинка дверей и экономика ИИ-ботов
+      // 7. Турели (с учётом Усилителя и Ускорителя), Рем-стол и ИИ-боты
       let totalTurretDmg = 0;
 
       for (const rm of livingLockedRooms) {
         const def = DORM_ROOMS[rm.index];
         const tiles = rm.tiles ?? {};
         const roomEmpd = now < rm.empUntil;
-        const dmgMult = hasRoomAmplifier(rm) ? 1.35 : 1;
+        const dmgMult = getRoomTurretDamageMult(rm);
+        const fireRateMult = getRoomTurretFireRateMult(rm);
 
         let repairPctPerSec = 0;
 
         Object.entries(tiles).forEach(([tk, b]) => {
-          if (!b) return;
+          if (!b || b.hp <= 0) return;
           if (b.type === 'repair') {
             const rs = REPAIR_LEVELS[Math.min(REPAIR_LEVELS.length - 1, b.level - 1)];
             repairPctPerSec += rs.value;
@@ -1048,33 +1377,49 @@ export function HauntedDormGame({
               row: Number(rStr),
             });
             const ts = TURRET_LEVELS[Math.min(TURRET_LEVELS.length - 1, b.level - 1)];
+            const effInterval = Math.max(260, Math.round(ts.fireIntervalMs / fireRateMult));
             const dist = Math.hypot(ghost.x - tp.x, ghost.y - tp.y);
             const cdKey = `${rm.index}_${tk}`;
             const last = hostTurretCdRef.current[cdKey] ?? 0;
 
-            if (dist <= ts.range && now - last >= ts.fireIntervalMs) {
+            if (dist <= ts.range && now - last >= effInterval) {
               hostTurretCdRef.current[cdKey] = now;
               totalTurretDmg += Math.round(ts.value * dmgMult);
             }
           }
         });
 
+        // Рем-стол автоматически чинит целую дверь и повреждённую кровать
         if (repairPctPerSec > 0) {
-          const curHp =
-            typeof updates[`dormRooms/${rm.index}/doorHp`] === 'number'
-              ? (updates[`dormRooms/${rm.index}/doorHp`] as number)
-              : rm.doorHp;
-          if (curHp > 0 && curHp < rm.doorMaxHp) {
-            const heal = rm.doorMaxHp * (repairPctPerSec / 100) * DT;
-            updates[`dormRooms/${rm.index}/doorHp`] = Math.min(
-              rm.doorMaxHp,
-              Math.round(curHp + heal)
+          if (!rm.doorBroken) {
+            const curHp =
+              typeof updates[`dormRooms/${rm.index}/doorHp`] === 'number'
+                ? (updates[`dormRooms/${rm.index}/doorHp`] as number)
+                : rm.doorHp;
+            if (curHp > 0 && curHp < rm.doorMaxHp) {
+              const heal = rm.doorMaxHp * (repairPctPerSec / 100) * DT;
+              updates[`dormRooms/${rm.index}/doorHp`] = Math.min(
+                rm.doorMaxHp,
+                Math.round(curHp + heal)
+              );
+            }
+          }
+          const curBedHp =
+            typeof updates[`dormRooms/${rm.index}/bedHp`] === 'number'
+              ? (updates[`dormRooms/${rm.index}/bedHp`] as number)
+              : rm.bedHp;
+          if (curBedHp > 0 && curBedHp < rm.bedMaxHp) {
+            const bHeal = rm.bedMaxHp * (repairPctPerSec / 100) * DT;
+            updates[`dormRooms/${rm.index}/bedHp`] = Math.min(
+              rm.bedMaxHp,
+              Math.round(curBedHp + bHeal)
             );
           }
         }
 
+        // Умное развитие ИИ-ботов (с учётом reqDoorLevel, Баррикад и восстановления двери)
         if (rm.isBot) {
-          const nextG = rm.gold + getRoomGoldPerSec(rm) * DT;
+          const nextG = rm.gold + getRoomGoldPerSec(rm, isBloodMoon) * DT;
           const nextE = rm.energy + getRoomEnergyPerSec(rm) * DT;
           updates[`dormRooms/${rm.index}/gold`] = Math.round(nextG * 10) / 10;
           updates[`dormRooms/${rm.index}/energy`] = Math.round(nextE * 10) / 10;
@@ -1082,14 +1427,39 @@ export function HauntedDormGame({
           const lastAct = botBuildTimerRef.current[rm.index] ?? 0;
           if (now - lastAct >= 2200) {
             botBuildTimerRef.current[rm.index] = now;
+            const ghostInBotRoom = isGhostInsideOrInDoorway(
+              ghost.x,
+              ghost.y,
+              rm.index
+            );
+
+            // Если дверь сломана, а Охотник ушёл лечиться — бот восстанавливает дверь!
+            if (
+              rm.doorBroken &&
+              !ghostInBotRoom &&
+              now - rm.lastRepairAt >= REPAIR_COOLDOWN_MS
+            ) {
+              updates[`dormRooms/${rm.index}/doorBroken`] = false;
+              updates[`dormRooms/${rm.index}/doorHp`] = Math.round(
+                rm.doorMaxHp * 0.35
+              );
+              updates[`dormRooms/${rm.index}/lastRepairAt`] = now;
+              continue;
+            }
+
             const underAttack =
               ghost.targetRoomIndex === rm.index &&
-              ghost.aiState === 'attacking_door';
+              (ghost.aiState === 'attacking_door' ||
+                ghost.aiState === 'breaching_room');
             const nextDoor = DOOR_LEVELS[rm.doorLevel];
             const nextBed = BED_LEVELS[rm.bedLevel];
+            const bedAllowed =
+              Boolean(nextBed) &&
+              (!nextBed.reqDoorLevel || rm.doorLevel >= nextBed.reqDoorLevel);
 
             if (
               underAttack &&
+              !rm.doorBroken &&
               nextDoor &&
               nextG >= nextDoor.goldCost &&
               nextE >= nextDoor.energyCost
@@ -1098,57 +1468,47 @@ export function HauntedDormGame({
               updates[`dormRooms/${rm.index}/doorMaxHp`] = nextDoor.value;
               updates[`dormRooms/${rm.index}/doorHp`] = nextDoor.value;
               updates[`dormRooms/${rm.index}/gold`] = nextG - nextDoor.goldCost;
-              updates[`dormRooms/${rm.index}/energy`] = nextE - nextDoor.energyCost;
+              updates[`dormRooms/${rm.index}/energy`] =
+                nextE - nextDoor.energyCost;
             } else {
-              const emptyTile = def.buildableTiles.find(
-                (t) => !tiles[tileKey(t.col, t.row)]
-              );
+              const emptyTile = def.buildableTiles.find((t) => {
+                const b = tiles[tileKey(t.col, t.row)];
+                return !b || b.hp <= 0;
+              });
               const turrets = countBuildingInRoom(rm, 'turret');
               const consoles = countBuildingInRoom(rm, 'console');
               const repairs = countBuildingInRoom(rm, 'repair');
+              const barricades = countBuildingInRoom(rm, 'barricade');
 
               if (emptyTile && turrets < 2 && nextG >= TURRET_LEVELS[0].goldCost) {
+                const hp = getBuildingMaxHp('turret', 1);
                 updates[
                   `dormRooms/${rm.index}/tiles/${tileKey(emptyTile.col, emptyTile.row)}`
-                ] = { type: 'turret', level: 1 };
+                ] = { type: 'turret', level: 1, hp, maxHp: hp };
                 updates[`dormRooms/${rm.index}/gold`] =
                   nextG - TURRET_LEVELS[0].goldCost;
               } else if (
+                bedAllowed &&
                 nextBed &&
                 nextG >= nextBed.goldCost &&
                 nextE >= nextBed.energyCost &&
                 rm.bedLevel <= rm.doorLevel + 1
               ) {
+                const nextBedHp = getBedMaxHp(nextBed.level);
                 updates[`dormRooms/${rm.index}/bedLevel`] = nextBed.level;
+                updates[`dormRooms/${rm.index}/bedMaxHp`] = nextBedHp;
+                updates[`dormRooms/${rm.index}/bedHp`] = nextBedHp;
                 updates[`dormRooms/${rm.index}/gold`] = nextG - nextBed.goldCost;
                 updates[`dormRooms/${rm.index}/energy`] =
                   nextE - nextBed.energyCost;
               } else if (
-                emptyTile &&
-                consoles === 0 &&
-                rm.bedLevel >= 4 &&
-                nextG >= CONSOLE_LEVELS[0].goldCost
-              ) {
-                updates[
-                  `dormRooms/${rm.index}/tiles/${tileKey(emptyTile.col, emptyTile.row)}`
-                ] = { type: 'console', level: 1 };
-                updates[`dormRooms/${rm.index}/gold`] =
-                  nextG - CONSOLE_LEVELS[0].goldCost;
-              } else if (
-                emptyTile &&
-                repairs === 0 &&
-                rm.doorLevel >= 2 &&
-                nextG >= REPAIR_LEVELS[0].goldCost
-              ) {
-                updates[
-                  `dormRooms/${rm.index}/tiles/${tileKey(emptyTile.col, emptyTile.row)}`
-                ] = { type: 'repair', level: 1 };
-                updates[`dormRooms/${rm.index}/gold`] =
-                  nextG - REPAIR_LEVELS[0].goldCost;
-              } else if (
+                !rm.doorBroken &&
                 nextDoor &&
                 nextG >= nextDoor.goldCost &&
-                nextE >= nextDoor.energyCost
+                nextE >= nextDoor.energyCost &&
+                (nextBed?.reqDoorLevel
+                  ? rm.doorLevel < nextBed.reqDoorLevel
+                  : rm.doorLevel < rm.bedLevel)
               ) {
                 updates[`dormRooms/${rm.index}/doorLevel`] = nextDoor.level;
                 updates[`dormRooms/${rm.index}/doorMaxHp`] = nextDoor.value;
@@ -1158,17 +1518,57 @@ export function HauntedDormGame({
                   nextE - nextDoor.energyCost;
               } else if (
                 emptyTile &&
-                turrets < Math.min(5, def.buildableTiles.length - 1) &&
-                nextG >= TURRET_LEVELS[0].goldCost
+                barricades === 0 &&
+                rm.doorLevel >= 2 &&
+                nextG >= BARRICADE_LEVELS[0].goldCost
               ) {
+                // Ставим Баррикаду ближе к входу
+                const nearDoorTile = [...def.buildableTiles]
+                  .filter((t) => {
+                    const b = tiles[tileKey(t.col, t.row)];
+                    return !b || b.hp <= 0;
+                  })
+                  .sort(
+                    (a, b) =>
+                      Math.hypot(a.col - def.insideTile.col, a.row - def.insideTile.row) -
+                      Math.hypot(b.col - def.insideTile.col, b.row - def.insideTile.row)
+                  )[0];
+                if (nearDoorTile) {
+                  const hp = getBuildingMaxHp('barricade', 1);
+                  updates[
+                    `dormRooms/${rm.index}/tiles/${tileKey(nearDoorTile.col, nearDoorTile.row)}`
+                  ] = { type: 'barricade', level: 1, hp, maxHp: hp };
+                  updates[`dormRooms/${rm.index}/gold`] =
+                    nextG - BARRICADE_LEVELS[0].goldCost;
+                }
+              } else if (
+                emptyTile &&
+                consoles === 0 &&
+                rm.bedLevel >= 4 &&
+                nextG >= CONSOLE_LEVELS[0].goldCost
+              ) {
+                const hp = getBuildingMaxHp('console', 1);
                 updates[
                   `dormRooms/${rm.index}/tiles/${tileKey(emptyTile.col, emptyTile.row)}`
-                ] = { type: 'turret', level: 1 };
+                ] = { type: 'console', level: 1, hp, maxHp: hp };
                 updates[`dormRooms/${rm.index}/gold`] =
-                  nextG - TURRET_LEVELS[0].goldCost;
+                  nextG - CONSOLE_LEVELS[0].goldCost;
+              } else if (
+                emptyTile &&
+                repairs === 0 &&
+                rm.doorLevel >= 2 &&
+                nextG >= REPAIR_LEVELS[0].goldCost
+              ) {
+                const hp = getBuildingMaxHp('repair', 1);
+                updates[
+                  `dormRooms/${rm.index}/tiles/${tileKey(emptyTile.col, emptyTile.row)}`
+                ] = { type: 'repair', level: 1, hp, maxHp: hp };
+                updates[`dormRooms/${rm.index}/gold`] =
+                  nextG - REPAIR_LEVELS[0].goldCost;
               } else {
                 const upgEntry = Object.entries(tiles).find(
-                  ([, b]) => b?.type === 'turret' && b.level < TURRET_LEVELS.length
+                  ([, b]) =>
+                    b && b.hp > 0 && b.type === 'turret' && b.level < TURRET_LEVELS.length
                 );
                 if (upgEntry && upgEntry[1]) {
                   const nextT = TURRET_LEVELS[upgEntry[1].level];
@@ -1177,8 +1577,12 @@ export function HauntedDormGame({
                     nextG >= nextT.goldCost &&
                     nextE >= nextT.energyCost
                   ) {
+                    const nextHp = getBuildingMaxHp('turret', nextT.level);
                     updates[`dormRooms/${rm.index}/tiles/${upgEntry[0]}/level`] =
                       nextT.level;
+                    updates[`dormRooms/${rm.index}/tiles/${upgEntry[0]}/hp`] = nextHp;
+                    updates[`dormRooms/${rm.index}/tiles/${upgEntry[0]}/maxHp`] =
+                      nextHp;
                     updates[`dormRooms/${rm.index}/gold`] = nextG - nextT.goldCost;
                     updates[`dormRooms/${rm.index}/energy`] =
                       nextE - nextT.energyCost;
@@ -1215,7 +1619,7 @@ export function HauntedDormGame({
   }, [isHost, room.code]);
 
   // =========================================================================
-  // 60 FPS ГЛАВНЫЙ ЦИКЛ (гарантированно запускается при появлении Canvas)
+  // 60 FPS ГЛАВНЫЙ ЦИКЛ CANVAS
   // =========================================================================
   useEffect(() => {
     if (!isCanvasActive) return;
@@ -1265,8 +1669,8 @@ export function HauntedDormGame({
         const survivors = st.survivors ?? {};
         const amHunter = st.hunterUid === currentUid;
         const mySrv = survivors[currentUid];
+        const isBloodMoon = nowMs < st.bloodMoonUntil;
 
-        // 1. Ввод (виртуальный джойстик + WASD/Стрелки)
         let ix = joystickRef.current.dx;
         let iy = joystickRef.current.dy;
         const keys = keysPressedRef.current;
@@ -1282,11 +1686,11 @@ export function HauntedDormGame({
         }
         const isMovingInput = len > 0.08;
 
-        // 2. Локальное движение (отправляем в Firebase ТОЛЬКО при реальном изменении позиции)
         if (st.phase !== 'finished') {
           if (amHunter) {
             const stunned = nowMs < st.ghost.stunUntil;
-            let spd = 135;
+            let spd = 132 * (1 + (st.ghost.speedUpgrades ?? 0) * 0.1);
+            if (isBloodMoon) spd *= 1.12;
             if (nowMs < st.ghost.rageUntil) spd *= 1.25;
             if (nowMs < st.ghost.dashUntil) spd *= 1.5;
             if (nowMs < st.ghost.slowUntil) {
@@ -1426,7 +1830,7 @@ export function HauntedDormGame({
           }
         }
 
-        // 3. Интерполяция остальных персонажей и Охотника
+        // Интерполяция
         const lerp = 1 - Math.exp(-11 * dt);
         Object.values(survivors).forEach((actor) => {
           if (!actor) return;
@@ -1449,7 +1853,7 @@ export function HauntedDormGame({
             (st.ghost.y - interpGhostRef.current.y) * lerp;
         }
 
-        // 4. Камера
+        // Камера
         const cam = cameraRef.current;
         cam.zoom += (targetZoomRef.current - cam.zoom) * Math.min(1, dt * 8);
 
@@ -1465,17 +1869,18 @@ export function HauntedDormGame({
         cam.x = Math.max(minCamX, Math.min(maxCamX, cam.x));
         cam.y = Math.max(minCamY, Math.min(maxCamY, cam.y));
 
-        // 5. Локальные визуальные выстрелы турелей + Банкомат
+        // Визуальные выстрелы турелей (с учётом Ускорителя и Банкомата)
         if (st.phase === 'playing') {
           const gPos = interpGhostRef.current;
           Object.values(dormRooms).forEach((rm) => {
             if (!rm || !rm.locked || !rm.alive || nowMs < rm.empUntil) return;
             const tiles = rm.tiles ?? {};
+            const fireRateMult = getRoomTurretFireRateMult(rm);
 
             let atmLevel = 0;
             let atmPos: WorldPos | null = null;
             Object.entries(tiles).forEach(([tk, b]) => {
-              if (b?.type === 'atm') {
+              if (b && b.hp > 0 && b.type === 'atm') {
                 atmLevel = Math.max(atmLevel, b.level);
                 const [cs, rs] = tk.split('_');
                 atmPos = tileToWorldCenter({ col: Number(cs), row: Number(rs) });
@@ -1483,16 +1888,20 @@ export function HauntedDormGame({
             });
 
             Object.entries(tiles).forEach(([tk, b]) => {
-              if (!b || b.type !== 'turret') return;
+              if (!b || b.hp <= 0 || b.type !== 'turret') return;
               const [cs, rs] = tk.split('_');
               const tp = tileToWorldCenter({ col: Number(cs), row: Number(rs) });
               const ts =
                 TURRET_LEVELS[Math.min(TURRET_LEVELS.length - 1, b.level - 1)];
+              const effInterval = Math.max(
+                260,
+                Math.round(ts.fireIntervalMs / fireRateMult)
+              );
               const dist = Math.hypot(gPos.x - tp.x, gPos.y - tp.y);
               const cdKey = `${rm.index}_${tk}`;
               const lastShot = visualShotTimers[cdKey] ?? 0;
 
-              if (dist <= ts.range && perfNow - lastShot >= ts.fireIntervalMs) {
+              if (dist <= ts.range && perfNow - lastShot >= effInterval) {
                 visualShotTimers[cdKey] = perfNow;
                 turretRecoilsRef.current[cdKey] = 1;
 
@@ -1518,13 +1927,15 @@ export function HauntedDormGame({
                 }
 
                 const pColor =
-                  b.level >= 8
-                    ? '#F43F5E'
-                    : b.level >= 6
-                      ? '#C084FC'
-                      : b.level >= 4
-                        ? '#38BDF8'
-                        : '#FDE047';
+                  b.level >= 10
+                    ? '#FFFFFF'
+                    : b.level >= 8
+                      ? '#F43F5E'
+                      : b.level >= 6
+                        ? '#C084FC'
+                        : b.level >= 4
+                          ? '#38BDF8'
+                          : '#FDE047';
 
                 projectilesRef.current.push({
                   id: (projIdRef.current += 1),
@@ -1537,7 +1948,7 @@ export function HauntedDormGame({
                     b.level >= 6
                       ? 'rgba(244, 63, 94, 0.45)'
                       : 'rgba(253, 224, 71, 0.45)',
-                  radius: b.level >= 6 ? 4.4 : 3.5,
+                  radius: b.level >= 7 ? 4.6 : 3.5,
                   progress: 0,
                 });
               }
@@ -1646,7 +2057,7 @@ export function HauntedDormGame({
   }, [currentUid, room.code, isCanvasActive]);
 
   // =========================================================================
-  // ОБРАБОТКА КАСАНИЙ CANVAS
+  // КАСАНИЯ CANVAS
   // =========================================================================
   const handleCanvasPointerDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
@@ -1774,6 +2185,7 @@ export function HauntedDormGame({
     }
   };
 
+  // Действия выжившего
   const handleSleepInBed = useCallback(async () => {
     if (nearBedRoomIdx === null || sleepingBusy || !gameState) return;
     setSleepingBusy(true);
@@ -1839,8 +2251,13 @@ export function HauntedDormGame({
     if (!myRoom) return;
     const next = BED_LEVELS[myRoom.bedLevel];
     if (!next) return;
+    if (next.reqDoorLevel && myRoom.doorLevel < next.reqDoorLevel) return;
+
+    const nextBedHp = getBedMaxHp(next.level);
     const ok = await spendResources(next.goldCost, next.energyCost, {
       bedLevel: next.level,
+      bedMaxHp: nextBedHp,
+      bedHp: nextBedHp,
     });
     if (ok) {
       playDormBuildSound();
@@ -1850,14 +2267,22 @@ export function HauntedDormGame({
     }
   };
 
+  const ghostInMyRoom = Boolean(
+    myRoom &&
+      gameState &&
+      isGhostInsideOrInDoorway(gameState.ghost.x, gameState.ghost.y, myRoom.index)
+  );
+
   const handleUpgradeDoor = async () => {
     if (!myRoom) return;
+    if (myRoom.doorBroken && ghostInMyRoom) return;
     const next = DOOR_LEVELS[myRoom.doorLevel];
     if (!next) return;
     const ok = await spendResources(next.goldCost, next.energyCost, {
       doorLevel: next.level,
       doorMaxHp: next.value,
       doorHp: next.value,
+      doorBroken: false,
     });
     if (ok) {
       playDormBuildSound();
@@ -1871,8 +2296,25 @@ export function HauntedDormGame({
     if (!myRoom || !myRoom.alive) return;
     const now = getServerNow();
     if (now - myRoom.lastRepairAt < REPAIR_COOLDOWN_MS) return;
-    if (myRoom.doorHp >= myRoom.doorMaxHp) return;
 
+    // Если дверь проломлена — восстанавливаем её (если Охотник уже ушёл из комнаты!)
+    if (myRoom.doorBroken) {
+      if (ghostInMyRoom) return;
+      const restoredHp = Math.round(myRoom.doorMaxHp * 0.38);
+      playDormLockBedSound();
+      const pos = tileToWorldCenter(DORM_ROOMS[myRoom.index].doorTile);
+      spawnBurst(pos.x, pos.y, '#34D399', 12);
+      spawnFloatText(pos.x, pos.y - 20, 'Дверь восстановлена!', '#6EE7B7');
+
+      await updateDormRoomFields(room.code, myRoom.index, {
+        doorBroken: false,
+        doorHp: restoredHp,
+        lastRepairAt: now,
+      });
+      return;
+    }
+
+    if (myRoom.doorHp >= myRoom.doorMaxHp) return;
     const heal = Math.round(myRoom.doorMaxHp * 0.35);
     const nextHp = Math.min(myRoom.doorMaxHp, myRoom.doorHp + heal);
     playDormRepairSound();
@@ -1896,9 +2338,10 @@ export function HauntedDormGame({
     if (countBuildingInRoom(myRoom, type) >= meta.maxPerRoom) return;
 
     const lv1 = meta.levels[0];
+    const maxHp = getBuildingMaxHp(type, 1);
     const k = tileKey(col, row);
     const ok = await spendResources(lv1.goldCost, lv1.energyCost, {
-      [`tiles/${k}`]: { type, level: 1 },
+      [`tiles/${k}`]: { type, level: 1, hp: maxHp, maxHp },
     });
     if (ok) {
       playDormBuildSound();
@@ -1912,13 +2355,16 @@ export function HauntedDormGame({
     if (!myRoom) return;
     const k = tileKey(col, row);
     const cur = myRoom.tiles?.[k];
-    if (!cur) return;
+    if (!cur || cur.hp <= 0) return;
     const meta = getBuildingMeta(cur.type);
     const next = meta.levels[cur.level];
     if (!next) return;
 
+    const nextMaxHp = getBuildingMaxHp(cur.type, next.level);
     const ok = await spendResources(next.goldCost, next.energyCost, {
       [`tiles/${k}/level`]: next.level,
+      [`tiles/${k}/hp`]: nextMaxHp,
+      [`tiles/${k}/maxHp`]: nextMaxHp,
     });
     if (ok) {
       playDormBuildSound();
@@ -1961,6 +2407,7 @@ export function HauntedDormGame({
     setSelection(null);
   };
 
+  // Действия игрока-Охотника (скиллы + прокачка за Души)
   const handleHunterSkill = async (skill: 'rage' | 'emp' | 'dash') => {
     if (!isHunter || !gameState) return;
     const now = getServerNow();
@@ -1977,6 +2424,19 @@ export function HauntedDormGame({
       playDormBuildSound();
       await pushHunterInput(room.code, { dashRequestedAt: now });
     }
+  };
+
+  const handleHunterUpgrade = async (stat: HunterUpgradeStat) => {
+    if (!isHunter || !gameState) return;
+    const curLvl = getHunterUpgradeLevel(gameState.ghost, stat);
+    const cost = getHunterUpgradeCost(stat, curLvl);
+    if (cost === null || gameState.ghost.souls < cost) return;
+
+    playDormBuildSound();
+    await pushHunterInput(room.code, {
+      upgradeStat: stat,
+      upgradeRequestedAt: getServerNow(),
+    });
   };
 
   const handleRecenterMyRoom = () => {
@@ -2033,6 +2493,7 @@ export function HauntedDormGame({
 
   const prepLeftMs = Math.max(0, gameState.prepEndsAt - nowTick);
   const nightLeftMs = Math.max(0, gameState.endsAt - nowTick);
+  const isBloodMoon = nowTick < gameState.bloodMoonUntil;
   const repairCdLeft = myRoom
     ? Math.max(0, REPAIR_COOLDOWN_MS - (nowTick - myRoom.lastRepairAt))
     : 0;
@@ -2079,7 +2540,7 @@ export function HauntedDormGame({
                 Вы — Охотник!
               </p>
               <p className="truncate text-xs text-slate-400">
-                Жди пробуждения, затем лови бегунов и ломай двери джойстиком
+                Ломай двери и постройки, копи Души и прокачивайся
               </p>
             </div>
             <span className="shrink-0 rounded-2xl border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 font-mono text-base font-black text-rose-200">
@@ -2090,42 +2551,109 @@ export function HauntedDormGame({
       }
 
       return (
-        <div className="grid grid-cols-3 gap-2">
-          <button
-            type="button"
-            disabled={rageCdLeft > 0}
-            onClick={() => void handleHunterSkill('rage')}
-            className="flex flex-col items-center justify-center gap-0.5 rounded-2xl border border-rose-500/40 bg-rose-500/15 py-2 text-rose-200 transition hover:bg-rose-500/25 disabled:opacity-45 cursor-pointer"
-          >
-            <Flame className="h-4 w-4 text-rose-400" />
-            <span className="text-xs font-black">
-              {rageCdLeft > 0 ? `${Math.ceil(rageCdLeft / 1000)}с` : 'Ярость'}
-            </span>
-          </button>
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="inline-flex rounded-xl border border-white/10 bg-[#0B0E14] p-0.5">
+              <button
+                type="button"
+                onClick={() => setHunterTab('skills')}
+                className={`rounded-lg px-3 py-1 text-[11px] font-bold transition cursor-pointer ${
+                  hunterTab === 'skills'
+                    ? 'bg-rose-600 text-white'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Навыки
+              </button>
+              <button
+                type="button"
+                onClick={() => setHunterTab('upgrades')}
+                className={`rounded-lg px-3 py-1 text-[11px] font-bold transition cursor-pointer ${
+                  hunterTab === 'upgrades'
+                    ? 'bg-purple-600 text-white'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Прокачка 👻 {Math.floor(gameState.ghost.souls)}
+              </button>
+            </div>
 
-          <button
-            type="button"
-            disabled={empCdLeft > 0}
-            onClick={() => void handleHunterSkill('emp')}
-            className="flex flex-col items-center justify-center gap-0.5 rounded-2xl border border-cyan-400/40 bg-cyan-500/15 py-2 text-cyan-200 transition hover:bg-cyan-500/25 disabled:opacity-45 cursor-pointer"
-          >
-            <RadioTower className="h-4 w-4 text-cyan-300" />
-            <span className="text-xs font-black">
-              {empCdLeft > 0 ? `${Math.ceil(empCdLeft / 1000)}с` : 'ЭМИ'}
+            <span className="font-mono text-[11px] font-bold text-rose-300">
+              Урон: {getGhostEffectiveDamage(gameState.ghost, gameState.mode, isBloodMoon)}
             </span>
-          </button>
+          </div>
 
-          <button
-            type="button"
-            disabled={dashCdLeft > 0}
-            onClick={() => void handleHunterSkill('dash')}
-            className="flex flex-col items-center justify-center gap-0.5 rounded-2xl border border-violet-500/40 bg-violet-500/15 py-2 text-violet-200 transition hover:bg-violet-500/25 disabled:opacity-45 cursor-pointer"
-          >
-            <Footprints className="h-4 w-4 text-violet-300" />
-            <span className="text-xs font-black">
-              {dashCdLeft > 0 ? `${Math.ceil(dashCdLeft / 1000)}с` : 'Рывок'}
-            </span>
-          </button>
+          {hunterTab === 'skills' ? (
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                disabled={rageCdLeft > 0}
+                onClick={() => void handleHunterSkill('rage')}
+                className="flex flex-col items-center justify-center gap-0.5 rounded-2xl border border-rose-500/40 bg-rose-500/15 py-2 text-rose-200 transition hover:bg-rose-500/25 disabled:opacity-45 cursor-pointer"
+              >
+                <Flame className="h-4 w-4 text-rose-400" />
+                <span className="text-xs font-black">
+                  {rageCdLeft > 0 ? `${Math.ceil(rageCdLeft / 1000)}с` : 'Ярость'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                disabled={empCdLeft > 0}
+                onClick={() => void handleHunterSkill('emp')}
+                className="flex flex-col items-center justify-center gap-0.5 rounded-2xl border border-cyan-400/40 bg-cyan-500/15 py-2 text-cyan-200 transition hover:bg-cyan-500/25 disabled:opacity-45 cursor-pointer"
+              >
+                <RadioTower className="h-4 w-4 text-cyan-300" />
+                <span className="text-xs font-black">
+                  {empCdLeft > 0 ? `${Math.ceil(empCdLeft / 1000)}с` : 'ЭМИ'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                disabled={dashCdLeft > 0}
+                onClick={() => void handleHunterSkill('dash')}
+                className="flex flex-col items-center justify-center gap-0.5 rounded-2xl border border-violet-500/40 bg-violet-500/15 py-2 text-violet-200 transition hover:bg-violet-500/25 disabled:opacity-45 cursor-pointer"
+              >
+                <Footprints className="h-4 w-4 text-violet-300" />
+                <span className="text-xs font-black">
+                  {dashCdLeft > 0 ? `${Math.ceil(dashCdLeft / 1000)}с` : 'Рывок'}
+                </span>
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-3 gap-2">
+              {HUNTER_UPGRADES.map((upg) => {
+                const curLvl = getHunterUpgradeLevel(gameState.ghost, upg.stat);
+                const cost = getHunterUpgradeCost(upg.stat, curLvl);
+                const canAfford = cost !== null && gameState.ghost.souls >= cost;
+
+                return (
+                  <button
+                    key={upg.stat}
+                    type="button"
+                    disabled={!canAfford}
+                    onClick={() => void handleHunterUpgrade(upg.stat)}
+                    className={`flex flex-col items-center justify-center rounded-2xl border px-1.5 py-2 text-center transition cursor-pointer ${
+                      canAfford
+                        ? 'border-purple-400/50 bg-purple-500/18 text-white hover:bg-purple-500/28'
+                        : 'border-white/10 bg-[#0B0E14]/55 text-slate-400 opacity-50 cursor-not-allowed'
+                    }`}
+                  >
+                    <span className="text-xs font-black leading-tight">
+                      {upg.title} {curLvl}/{upg.maxLevel}
+                    </span>
+                    <span className="text-[10px] font-semibold text-purple-200/80">
+                      {upg.bonusLabel}
+                    </span>
+                    <span className="mt-0.5 font-mono text-[10px] font-black text-amber-300">
+                      {cost !== null ? `${cost} 👻` : 'МАКС'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       );
     }
@@ -2179,8 +2707,12 @@ export function HauntedDormGame({
     if (selection?.kind === 'bed') {
       const cur = BED_LEVELS[myRoom.bedLevel - 1];
       const next = BED_LEVELS[myRoom.bedLevel];
+      const doorLocked = Boolean(
+        next?.reqDoorLevel && myRoom.doorLevel < next.reqDoorLevel
+      );
       const canBuy =
         Boolean(next) &&
+        !doorLocked &&
         localGold >= next.goldCost &&
         localEnergy >= next.energyCost;
 
@@ -2190,8 +2722,10 @@ export function HauntedDormGame({
             <p className="truncate text-sm font-black text-white">
               {cur.name} · Ур.{cur.level}
             </p>
-            <p className="text-xs font-semibold text-amber-300">
-              +{cur.value} 💰/с {next ? `→ +${next.value} 💰/с` : '(МАКС)'}
+            <p className="truncate text-xs font-semibold text-amber-300">
+              {doorLocked
+                ? `Нужна Дверь Ур.${next?.reqDoorLevel}`
+                : `+${cur.value} 💰/с${next ? ` → +${next.value} 💰/с` : ' (МАКС)'}`}
             </p>
           </div>
 
@@ -2203,7 +2737,9 @@ export function HauntedDormGame({
               leftIcon={<ArrowUpCircle className="h-4 w-4" />}
               onClick={() => void handleUpgradeBed()}
             >
-              {next.goldCost}💰{next.energyCost > 0 ? ` ${next.energyCost}⚡` : ''}
+              {doorLocked
+                ? `Дверь У${next.reqDoorLevel}`
+                : `${next.goldCost}💰${next.energyCost > 0 ? ` ${next.energyCost}⚡` : ''}`}
             </ArcadeButton>
           ) : (
             <span className="rounded-xl bg-amber-400/15 px-3 py-1.5 text-xs font-black text-amber-300">
@@ -2217,8 +2753,10 @@ export function HauntedDormGame({
     if (selection?.kind === 'door') {
       const cur = DOOR_LEVELS[myRoom.doorLevel - 1];
       const next = DOOR_LEVELS[myRoom.doorLevel];
+      const blockedByGhost = myRoom.doorBroken && ghostInMyRoom;
       const canBuy =
         Boolean(next) &&
+        !blockedByGhost &&
         localGold >= next.goldCost &&
         localEnergy >= next.energyCost;
 
@@ -2226,11 +2764,16 @@ export function HauntedDormGame({
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
             <p className="truncate text-sm font-black text-white">
-              {cur.name} · Ур.{cur.level}
+              {myRoom.doorBroken ? 'Дверь проломлена!' : `${cur.name} · Ур.${cur.level}`}
             </p>
-            <p className="text-xs font-semibold text-cyan-300">
-              {Math.ceil(myRoom.doorHp)}/{myRoom.doorMaxHp} HP
-              {next ? ` → ${next.value}` : ''}
+            <p className="truncate text-xs font-semibold text-cyan-300">
+              {blockedByGhost
+                ? 'Охотник в комнате — отбивайся!'
+                : myRoom.doorBroken
+                  ? 'Можно восстановить или улучшить'
+                  : `${Math.ceil(myRoom.doorHp)}/${myRoom.doorMaxHp} HP${
+                      next ? ` → ${next.value}` : ''
+                    }`}
             </p>
           </div>
 
@@ -2238,11 +2781,19 @@ export function HauntedDormGame({
             <ArcadeButton
               size="sm"
               variant="emerald"
-              disabled={repairCdLeft > 0 || myRoom.doorHp >= myRoom.doorMaxHp}
+              disabled={
+                blockedByGhost ||
+                repairCdLeft > 0 ||
+                (!myRoom.doorBroken && myRoom.doorHp >= myRoom.doorMaxHp)
+              }
               leftIcon={<Wrench className="h-3.5 w-3.5" />}
               onClick={() => void handleEmergencyRepair()}
             >
-              {repairCdLeft > 0 ? `${Math.ceil(repairCdLeft / 1000)}с` : 'Чин.'}
+              {repairCdLeft > 0
+                ? `${Math.ceil(repairCdLeft / 1000)}с`
+                : myRoom.doorBroken
+                  ? 'Восст.'
+                  : 'Чин.'}
             </ArcadeButton>
 
             {next && (
@@ -2265,7 +2816,7 @@ export function HauntedDormGame({
       const k = tileKey(selection.col, selection.row);
       const existing = myRoom.tiles?.[k] ?? null;
 
-      if (!existing) {
+      if (!existing || existing.hp <= 0) {
         const items = BUILDING_CATALOG.filter((b) => b.category === shopTab);
         return (
           <div className="space-y-2">
@@ -2363,8 +2914,7 @@ export function HauntedDormGame({
               {cur.name} · Ур.{cur.level}
             </p>
             <p className="truncate text-xs font-semibold text-slate-400">
-              {meta.shortDesc}
-              {next ? ` → Ур.${next.level}` : ' (МАКС)'}
+              HP: {Math.ceil(existing.hp)}/{existing.maxHp} · {meta.shortDesc}
             </p>
           </div>
 
@@ -2416,20 +2966,36 @@ export function HauntedDormGame({
         <button
           type="button"
           onClick={() => setSelection({ kind: 'door', roomIndex: myRoom.index })}
-          className="flex items-center justify-center gap-1.5 rounded-2xl border border-white/10 bg-[#0B0E14]/85 py-2.5 px-2 text-xs font-bold text-cyan-200 transition hover:border-cyan-400/50 cursor-pointer"
+          className={`flex items-center justify-center gap-1.5 rounded-2xl border py-2.5 px-2 text-xs font-bold transition cursor-pointer ${
+            myRoom.doorBroken
+              ? 'border-rose-500/60 bg-rose-500/20 text-rose-200'
+              : 'border-white/10 bg-[#0B0E14]/85 text-cyan-200 hover:border-cyan-400/50'
+          }`}
         >
-          <DoorClosed className="h-4 w-4 text-cyan-400 shrink-0" />
-          <span className="truncate">Дверь У{myRoom.doorLevel}</span>
+          <DoorClosed className="h-4 w-4 shrink-0" />
+          <span className="truncate">
+            {myRoom.doorBroken ? 'Сломана!' : `Дверь У${myRoom.doorLevel}`}
+          </span>
         </button>
 
         <button
           type="button"
-          disabled={repairCdLeft > 0 || myRoom.doorHp >= myRoom.doorMaxHp}
+          disabled={
+            repairCdLeft > 0 ||
+            (myRoom.doorBroken && ghostInMyRoom) ||
+            (!myRoom.doorBroken && myRoom.doorHp >= myRoom.doorMaxHp)
+          }
           onClick={() => void handleEmergencyRepair()}
           className="flex items-center justify-center gap-1.5 rounded-2xl border border-emerald-500/35 bg-emerald-500/15 py-2.5 px-2 text-xs font-bold text-emerald-200 transition hover:bg-emerald-500/25 disabled:opacity-45 cursor-pointer"
         >
           <Wrench className="h-4 w-4 text-emerald-400 shrink-0" />
-          <span>{repairCdLeft > 0 ? `${Math.ceil(repairCdLeft / 1000)}с` : 'Ремонт'}</span>
+          <span>
+            {repairCdLeft > 0
+              ? `${Math.ceil(repairCdLeft / 1000)}с`
+              : myRoom.doorBroken
+                ? 'Восст.'
+                : 'Ремонт'}
+          </span>
         </button>
       </div>
     );
@@ -2437,7 +3003,7 @@ export function HauntedDormGame({
 
   return (
     <div className="relative flex h-full w-full flex-col overflow-hidden bg-arcade-glow select-none">
-      {/* Компактная верхняя шапка */}
+      {/* Компактная шапка */}
       <header className="relative z-10 mx-auto flex w-full max-w-5xl shrink-0 items-center justify-between gap-2 px-3 pt-2.5 sm:px-5 sm:pt-3">
         <div className="flex min-w-0 items-center gap-2">
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-linear-to-br from-purple-600 to-rose-500 text-white shadow-lg">
@@ -2453,17 +3019,23 @@ export function HauntedDormGame({
           </div>
         </div>
 
-        {/* Таймер и полоса HP Охотника */}
+        {/* Таймер + полоса HP Охотника */}
         {gameState.phase !== 'finished' && (
           <div className="flex items-center gap-1.5 sm:gap-2">
             <div
               className={`inline-flex items-center gap-1.5 rounded-2xl border px-2.5 py-1.5 font-mono text-sm font-black ${
-                gameState.phase === 'prep'
-                  ? 'border-amber-400/45 bg-amber-400/15 text-amber-200'
-                  : 'border-white/10 bg-[#131824] text-white'
+                isBloodMoon
+                  ? 'border-rose-500/60 bg-rose-600/25 text-rose-200'
+                  : gameState.phase === 'prep'
+                    ? 'border-amber-400/45 bg-amber-400/15 text-amber-200'
+                    : 'border-white/10 bg-[#131824] text-white'
               }`}
             >
-              <Clock className="h-3.5 w-3.5 text-amber-300" />
+              {isBloodMoon ? (
+                <Moon className="h-3.5 w-3.5 text-rose-400 fill-rose-400" />
+              ) : (
+                <Clock className="h-3.5 w-3.5 text-amber-300" />
+              )}
               <span>
                 {gameState.phase === 'prep'
                   ? formatClock(prepLeftMs)
@@ -2570,7 +3142,7 @@ export function HauntedDormGame({
                       {hunterPlayer.name}
                     </p>
                     <p className="text-xs font-semibold text-purple-300">
-                      Охотник · Ур.{gameState.ghost.level}
+                      Охотник · Ур.{gameState.ghost.level} · Когти {gameState.ghost.dmgUpgrades} · Панцирь {gameState.ghost.hpUpgrades}
                     </p>
                   </div>
                 </div>
@@ -2693,41 +3265,64 @@ export function HauntedDormGame({
           </div>
         </main>
       ) : (
-        /* ==================== ИГРОВОЙ МИР С КАМЕРОЙ ==================== */
+        /* ==================== ИГРОВОЙ МИР ==================== */
         <main className="relative z-10 mx-auto flex min-h-0 w-full max-w-5xl flex-1 flex-col gap-2 px-3 py-2 overflow-hidden">
-          {!isHunter && myRoom && (
-            <div className="flex shrink-0 items-center justify-between gap-2 rounded-2xl border border-white/10 bg-[#131824] px-3 py-1.5 shadow-md">
+          {/* Полоса ресурсов выжившего ИЛИ Душ и HP Охотника */}
+          {isHunter ? (
+            <div className="flex shrink-0 items-center justify-between gap-2 rounded-2xl border border-purple-500/30 bg-[#131824] px-3 py-1.5 shadow-md">
               <div className="flex items-center gap-3">
-                <div className="flex items-center gap-1">
-                  <Coins className="h-4 w-4 text-amber-400" />
-                  <span className="font-mono text-sm sm:text-base font-black text-amber-200">
-                    {Math.floor(localGold)}
-                  </span>
-                  <span className="text-[11px] font-bold text-amber-400/80">
-                    +{getRoomGoldPerSec(myRoom)}/с
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-1">
-                  <Zap className="h-4 w-4 text-cyan-400" />
-                  <span className="font-mono text-sm sm:text-base font-black text-cyan-200">
-                    {Math.floor(localEnergy)}
-                  </span>
-                  {getRoomEnergyPerSec(myRoom) > 0 && (
-                    <span className="text-[11px] font-bold text-cyan-400/80">
-                      +{getRoomEnergyPerSec(myRoom)}/с
-                    </span>
-                  )}
-                </div>
+                <span className="font-mono text-sm font-black text-purple-200">
+                  👻 {Math.floor(gameState.ghost.souls)} душ
+                </span>
+                <span className="text-xs font-bold text-rose-300">
+                  HP {Math.ceil(gameState.ghost.hp)}/{gameState.ghost.maxHp}
+                </span>
               </div>
-
-              <span className="truncate text-[11px] font-bold text-slate-400">
-                {DORM_ROOMS[myRoom.index].name} · {Math.ceil(myRoom.doorHp)}/
-                {myRoom.doorMaxHp}
+              <span className="text-[11px] font-bold text-slate-400">
+                Ур.{gameState.ghost.level} · Алтарь наверху лечит
               </span>
             </div>
+          ) : (
+            myRoom && (
+              <div className="flex shrink-0 items-center justify-between gap-2 rounded-2xl border border-white/10 bg-[#131824] px-3 py-1.5 shadow-md">
+                <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-1">
+                    <Coins className="h-4 w-4 text-amber-400" />
+                    <span className="font-mono text-sm sm:text-base font-black text-amber-200">
+                      {Math.floor(localGold)}
+                    </span>
+                    <span className="text-[11px] font-bold text-amber-400/80">
+                      +{getRoomGoldPerSec(myRoom, isBloodMoon)}/с
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1">
+                    <Zap className="h-4 w-4 text-cyan-400" />
+                    <span className="font-mono text-sm sm:text-base font-black text-cyan-200">
+                      {Math.floor(localEnergy)}
+                    </span>
+                    {getRoomEnergyPerSec(myRoom) > 0 && (
+                      <span className="text-[11px] font-bold text-cyan-400/80">
+                        +{getRoomEnergyPerSec(myRoom)}/с
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <span
+                  className={`truncate text-[11px] font-bold ${
+                    myRoom.doorBroken ? 'text-rose-400' : 'text-slate-400'
+                  }`}
+                >
+                  {myRoom.doorBroken
+                    ? `Кровать: ${Math.ceil(myRoom.bedHp)}/${myRoom.bedMaxHp}`
+                    : `${DORM_ROOMS[myRoom.index].name} · ${Math.ceil(myRoom.doorHp)}/${myRoom.doorMaxHp}`}
+                </span>
+              </div>
+            )
           )}
 
+          {/* Интерактивный Canvas карты */}
           <div
             ref={containerRef}
             className="relative min-h-0 flex-1 overflow-hidden rounded-3xl border border-white/12 bg-[#0D101B] shadow-2xl"
@@ -2741,6 +3336,14 @@ export function HauntedDormGame({
               className="block h-full w-full touch-none cursor-grab active:cursor-grabbing"
             />
 
+            {/* Баннер Кровавой луны */}
+            {isBloodMoon && (
+              <div className="pointer-events-none absolute left-1/2 top-2.5 z-20 -translate-x-1/2 whitespace-nowrap rounded-full border border-rose-400/55 bg-rose-950/90 px-3 py-1 text-[11px] font-black tracking-wide text-rose-200 shadow-lg">
+                🩸 КРОВАВАЯ ЛУНА · Охотник сильнее · +30% 💰
+              </div>
+            )}
+
+            {/* Кнопки камеры */}
             <div className="absolute right-2.5 top-2.5 z-20 flex flex-col gap-1.5">
               <button
                 type="button"
@@ -2768,6 +3371,7 @@ export function HauntedDormGame({
             </div>
           </div>
 
+          {/* Нижняя панель действий / магазин / прокачка Охотника */}
           <section className="shrink-0 rounded-3xl border border-white/10 bg-[#131824] p-2.5 sm:p-3 shadow-xl">
             {renderBottomPanel()}
           </section>

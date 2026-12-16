@@ -8,14 +8,18 @@ export type BuildingType =
   | 'console'
   | 'mine'
   | 'repair'
+  | 'barricade'
   | 'atm'
   | 'thorns'
   | 'fridge'
   | 'shield'
   | 'trap'
-  | 'amplifier';
+  | 'amplifier'
+  | 'overclock'
+  | 'charm';
 
 export type BuildingCategory = 'basic' | 'special';
+export type HunterUpgradeStat = 'dmg' | 'hp' | 'speed';
 
 export interface TilePos {
   col: number;
@@ -33,30 +37,27 @@ export interface DormRoomDef {
   index: number;
   name: string;
   sizeTag: 'S' | 'M' | 'L' | 'XL';
-  /** Внешний прямоугольник комнаты (включая стены 1 тайл) */
   wallX: number;
   wallY: number;
   wallW: number;
   wallH: number;
-  /** Внутренний пол комнаты */
   innerX: number;
   innerY: number;
   innerW: number;
   innerH: number;
   doorTile: TilePos;
   doorSide: DoorSide;
-  /** Клетка коридора прямо перед дверью */
   outsideTile: TilePos;
-  /** Клетка внутри комнаты прямо за дверью */
   insideTile: TilePos;
   bedTile: TilePos;
-  /** Все доступные для застройки клетки пола (внутри комнаты, кроме кровати) */
   buildableTiles: readonly TilePos[];
 }
 
 export interface PlacedBuilding {
   type: BuildingType;
   level: number;
+  hp: number;
+  maxHp: number;
 }
 
 export interface DormRoomState {
@@ -66,8 +67,12 @@ export interface DormRoomState {
   ownerAvatar: AvatarId;
   isBot: boolean;
   locked: boolean;
+  /** true, когда Охотник сломал дверь — комната пробита, но игрок жив, пока не сломана кровать */
+  doorBroken: boolean;
   alive: boolean;
   bedLevel: number;
+  bedHp: number;
+  bedMaxHp: number;
   doorLevel: number;
   doorHp: number;
   doorMaxHp: number;
@@ -77,6 +82,7 @@ export interface DormRoomState {
   shieldUntil: number;
   shieldCooldownUntil: number;
   trapCooldownUntil: number;
+  charmCooldownUntil: number;
   empUntil: number;
   survivedSec: number;
   /** Ключ: "col_row" -> PlacedBuilding */
@@ -104,6 +110,7 @@ export type GhostAiState =
   | 'hunting_runner'
   | 'chasing_door'
   | 'attacking_door'
+  | 'breaching_room'
   | 'retreating'
   | 'healing';
 
@@ -116,6 +123,11 @@ export interface GhostState {
   xp: number;
   hp: number;
   maxHp: number;
+  /** Валюта и прокачка Охотника (для игрока-Охотника) */
+  souls: number;
+  dmgUpgrades: number;
+  hpUpgrades: number;
+  speedUpgrades: number;
   aiState: GhostAiState;
   targetRoomIndex: number | null;
   targetRunnerUid: string | null;
@@ -125,10 +137,14 @@ export interface GhostState {
   slowFactor: number;
   stunUntil: number;
   lastAttackAt: number;
+  lastAttackX: number;
+  lastAttackY: number;
+  lastAttackDmg: number;
   lastRageAt: number;
   lastEmpAt: number;
   lastDashAt: number;
   lastEmpFxAt: number;
+  lastUpgradeProcessedAt: number;
 }
 
 export interface HunterInputState {
@@ -139,6 +155,8 @@ export interface HunterInputState {
   rageRequestedAt: number;
   empRequestedAt: number;
   dashRequestedAt: number;
+  upgradeStat?: HunterUpgradeStat | null;
+  upgradeRequestedAt: number;
   updatedAt: number;
 }
 
@@ -149,6 +167,8 @@ export interface HauntedDormState {
   prepEndsAt: number;
   startedAt: number;
   endsAt: number;
+  bloodMoonUntil: number;
+  nextBloodMoonAt: number;
   winner: 'survivors' | 'hunter' | null;
   winReason: 'dawn' | 'monster_slain' | 'all_eliminated' | null;
   survivors: Record<string, SurvivorActor>;
@@ -163,15 +183,18 @@ export const GRID_ROWS = 34;
 export const WORLD_WIDTH = GRID_COLS * TILE_SIZE;
 export const WORLD_HEIGHT = GRID_ROWS * TILE_SIZE;
 
-export const PREP_DURATION_MS = 30_000;
-export const NIGHT_DURATION_SEC = 210;
+export const PREP_DURATION_MS = 25_000;
+export const NIGHT_DURATION_SEC = 300;
 export const REPAIR_COOLDOWN_MS = 12_000;
+
+export const BLOOD_MOON_INTERVAL_MS = 70_000;
+export const BLOOD_MOON_DURATION_MS = 18_000;
 
 export const GHOST_RAGE_COOLDOWN_MS = 18_000;
 export const GHOST_RAGE_DURATION_MS = 6_000;
 export const GHOST_EMP_COOLDOWN_MS = 22_000;
 export const GHOST_EMP_DURATION_MS = 4_500;
-export const GHOST_EMP_RADIUS = 220;
+export const GHOST_EMP_RADIUS = 230;
 export const GHOST_DASH_COOLDOWN_MS = 12_000;
 export const GHOST_DASH_DURATION_MS = 3_500;
 
