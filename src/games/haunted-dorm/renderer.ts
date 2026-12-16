@@ -46,6 +46,16 @@ export interface LocalProjectile {
   progress: number;
 }
 
+export interface LightningBoltFx {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
 export interface LocalParticle {
   x: number;
   y: number;
@@ -66,9 +76,10 @@ export interface LocalFloatingText {
   maxLife: number;
 }
 
-export interface EmpRingFx {
+export interface SpecialRingFx {
   x: number;
   y: number;
+  color: string;
   progress: number;
 }
 
@@ -87,7 +98,6 @@ export type DormSelection =
 
 const INK = '#121623';
 
-// Позиции настенных факелов на стенах над основными коридорами
 const CORRIDOR_TORCHES: readonly { col: number; row: number }[] = [
   { col: 11, row: 7 },
   { col: 18, row: 7 },
@@ -99,7 +109,6 @@ const CORRIDOR_TORCHES: readonly { col: number; row: number }[] = [
   { col: 17, row: 4 },
 ];
 
-// Кэш процедурных текстур тайлов (запекается 1 раз в памяти для стабильных 60 FPS на iOS/Android)
 interface BakedTileCache {
   corridorA: HTMLCanvasElement;
   corridorB: HTMLCanvasElement;
@@ -134,14 +143,12 @@ function getBakedTiles(): BakedTileCache | null {
   ) => {
     ctx.fillStyle = base;
     ctx.fillRect(0, 0, s, s);
-    // Каменный скос плитки
     ctx.fillStyle = 'rgba(255,255,255,0.04)';
     ctx.fillRect(1, 1, s - 2, 2);
     ctx.fillRect(1, 1, 2, s - 2);
     ctx.fillStyle = shade;
     ctx.fillRect(1, s - 3, s - 2, 2);
     ctx.fillRect(s - 3, 1, 2, s - 2);
-    // Мелкие трещинки/крапинки камня
     ctx.fillStyle = 'rgba(255,255,255,0.035)';
     ctx.fillRect(8, 12, 4, 2);
     ctx.fillRect(28, 30, 5, 2);
@@ -162,10 +169,8 @@ function getBakedTiles(): BakedTileCache | null {
       const y = i * plankH;
       ctx.fillStyle = i % 2 === 0 ? c1 : c2;
       ctx.fillRect(0, y, s, plankH);
-      // Тонкий шов между досками
       ctx.fillStyle = 'rgba(0,0,0,0.22)';
       ctx.fillRect(0, y + plankH - 1, s, 1);
-      // Волокна и стык доски
       ctx.fillStyle = grain;
       ctx.fillRect(4 + i * 7, y + 4, 14, 1.5);
       ctx.fillRect(24 - i * 4, y + 9, 12, 1.2);
@@ -197,7 +202,6 @@ function getBakedTiles(): BakedTileCache | null {
     wallFront: makeOffscreenTile((ctx, s) => {
       ctx.fillStyle = '#151B2C';
       ctx.fillRect(0, 0, s, s - 16);
-      // Кирпичная передняя грань стены
       ctx.fillStyle = '#2B3656';
       ctx.fillRect(0, s - 16, s, 16);
       ctx.fillStyle = '#3B4B75';
@@ -389,7 +393,7 @@ function drawMapBase(
   ctx.fillText('ХОЛЛ', spawnCenter.x + 21, spawnCenter.y + 24);
   ctx.restore();
 
-  // Мерцающие настенные факелы в коридорах
+  // Мерцающие факелы
   for (let i = 0; i < CORRIDOR_TORCHES.length; i += 1) {
     const t = CORRIDOR_TORCHES[i];
     if (
@@ -413,7 +417,6 @@ function drawMapBase(
     ctx.arc(tx, ty + 6, 48, 0, Math.PI * 2);
     ctx.fill();
 
-    // Держатель факела + пламя
     ctx.fillStyle = '#475569';
     ctx.fillRect(tx - 2.5, ty - 2, 5, 7);
     ctx.fillStyle = '#F97316';
@@ -426,7 +429,7 @@ function drawMapBase(
     ctx.fill();
   }
 
-  // Красный магический алтарь Охотника наверху карты
+  // Красный магический алтарь Охотника наверху
   const altar = tileToWorldCenter(GHOST_SPAWN_TILE);
   const pulse = 0.88 + Math.sin(timeSec * 3.5) * 0.12;
   const grad = ctx.createRadialGradient(
@@ -478,11 +481,11 @@ function drawRoomInterior(
   const isEliminated = room.locked && !room.alive;
   const isBreached = room.locked && room.doorBroken && room.alive;
   const isEmpd = nowMs < room.empUntil;
+  const isFrosted = nowMs < (room.frostSlowUntil ?? 0);
 
   const customRoomFloor = getDormAsset('floor_room');
   const baked = getBakedTiles();
 
-  // Пол комнаты (текстура дерева или пользовательский PNG)
   for (let r = def.innerY; r < def.innerY + def.innerH; r += 1) {
     for (let c = def.innerX; c < def.innerX + def.innerW; c += 1) {
       const wx = c * TILE_SIZE;
@@ -502,14 +505,16 @@ function drawRoomInterior(
     }
   }
 
-  // Декоративный коврик в центре комнаты
+  // Декоративный коврик
   if (!isEliminated) {
     ctx.save();
     ctx.fillStyle = isMine
       ? 'rgba(139, 92, 246, 0.24)'
-      : def.sizeTag === 'XL'
-        ? 'rgba(245, 158, 11, 0.2)'
-        : 'rgba(56, 189, 248, 0.14)';
+      : room.starterPerkLabel && !room.locked
+        ? 'rgba(16, 185, 129, 0.2)'
+        : def.sizeTag === 'XL'
+          ? 'rgba(245, 158, 11, 0.2)'
+          : 'rgba(56, 189, 248, 0.14)';
     ctx.strokeStyle = isMine
       ? 'rgba(196, 181, 253, 0.35)'
       : 'rgba(255, 255, 255, 0.12)';
@@ -520,7 +525,6 @@ function drawRoomInterior(
     ctx.restore();
   }
 
-  // Внутренняя тень от стен + тёплый свет лампы или красная тревога при проломе
   ctx.fillStyle = 'rgba(0,0,0,0.2)';
   ctx.fillRect(ix, iy, iw, 6);
 
@@ -538,6 +542,9 @@ function drawRoomInterior(
       const alarm = 0.16 + Math.sin(timeSec * 8) * 0.07;
       lg.addColorStop(0, `rgba(244, 63, 94, ${alarm})`);
       lg.addColorStop(1, 'rgba(244, 63, 94, 0)');
+    } else if (isFrosted) {
+      lg.addColorStop(0, 'rgba(56, 189, 248, 0.22)');
+      lg.addColorStop(1, 'rgba(56, 189, 248, 0.04)');
     } else {
       lg.addColorStop(
         0,
@@ -549,7 +556,6 @@ function drawRoomInterior(
     ctx.fillRect(ix, iy, iw, ih);
   }
 
-  // Внутренняя рамка комнаты
   ctx.strokeStyle = isBreached
     ? '#F43F5E'
     : isMine
@@ -614,6 +620,7 @@ function drawRoomInterior(
       isSelected,
       room.alive,
       isEmpd,
+      isFrosted,
       ghostPos,
       turretRecoils[`${def.index}_${k}`] ?? 0,
       timeSec
@@ -626,14 +633,14 @@ function drawRoomInterior(
     selection?.kind === 'bed' && selection.roomIndex === def.index;
   drawCartoonBed(ctx, bedCenter.x, bedCenter.y, room, bedSelected, timeSec);
 
-  // Плашка размера комнаты или имени хозяина
+  // Плашка размера + стартового бонуса свободной комнаты ИЛИ имя хозяина
   if (!room.locked) {
     const slotsCount = def.buildableTiles.length;
     const tagText = `${def.sizeTag} · ${slotsCount} мест`;
     ctx.font = '800 10px Rubik, Inter, sans-serif';
     const w = ctx.measureText(tagText).width + 14;
     const bx = ix + iw / 2 - w / 2;
-    const by = iy + ih / 2 - 9;
+    const by = room.starterPerkLabel ? iy + ih / 2 - 18 : iy + ih / 2 - 9;
 
     const badgeBg =
       def.sizeTag === 'XL'
@@ -648,6 +655,16 @@ function drawRoomInterior(
     ctx.fillStyle = '#FFFFFF';
     ctx.textAlign = 'center';
     ctx.fillText(tagText, ix + iw / 2, by + 12.5);
+
+    if (room.starterPerkLabel) {
+      ctx.font = '800 9.5px Inter, sans-serif';
+      const pw = Math.min(iw - 8, ctx.measureText(room.starterPerkLabel).width + 14);
+      const px = ix + iw / 2 - pw / 2;
+      const py = by + 21;
+      fillStrokeRounded(ctx, px, py, pw, 17, 8, '#065F46', '#34D399', 1.4);
+      ctx.fillStyle = '#ECFDF5';
+      ctx.fillText(room.starterPerkLabel, ix + iw / 2, py + 11.8);
+    }
   } else {
     const label = room.ownerName.slice(0, 12);
     ctx.font = '800 10px Inter, sans-serif';
@@ -676,10 +693,12 @@ function drawRoomInterior(
     ctx.fillText(label, ix + iw / 2, by + 10.8);
   }
 
-  // ЭМИ-подсветка
-  if (isEmpd && room.alive) {
+  // ЭМИ или ледяная рамка поверх комнаты
+  if ((isEmpd || isFrosted) && room.alive) {
     ctx.save();
-    ctx.strokeStyle = `rgba(56, 189, 248, ${0.45 + Math.sin(timeSec * 16) * 0.3})`;
+    ctx.strokeStyle = isEmpd
+      ? `rgba(56, 189, 248, ${0.5 + Math.sin(timeSec * 16) * 0.3})`
+      : 'rgba(125, 211, 252, 0.75)';
     ctx.lineWidth = 3;
     ctx.strokeRect(ix + 2, iy + 2, iw - 4, ih - 4);
     ctx.restore();
@@ -710,36 +729,61 @@ function drawCartoonBed(
     ctx.globalAlpha = 0.4;
   }
 
+  // Аура хай-тир кровати (13-16 уровни)
+  if (lv >= 13 && sleeping) {
+    const glow = 0.22 + Math.sin(timeSec * 4.5) * 0.08;
+    ctx.fillStyle =
+      lv >= 15
+        ? `rgba(34, 211, 238, ${glow})`
+        : `rgba(192, 132, 252, ${glow})`;
+    roundedRectPath(ctx, x - 22, y - 22, 44, 44, 11);
+    ctx.fill();
+  }
+
   if (customBed) {
     ctx.drawImage(customBed, x - 20, y - 20, 40, 40);
   } else {
+    // 16 этапов эволюции кровати
     const framePalette = [
-      '#8B5A3C',
-      '#A16207',
-      '#0F766E',
-      '#2563EB',
-      '#7C3AED',
-      '#DB2777',
-      '#D97706',
-      '#06B6D4',
-      '#6366F1',
-      '#E11D48',
+      '#78523B', // 1 Раскладушка
+      '#8B5A3C', // 2 Простая койка
+      '#A16207', // 3 Деревянная
+      '#0F766E', // 4 Уютная кровать
+      '#1D4ED8', // 5 Мягкая софа
+      '#2563EB', // 6 Орто-матрас
+      '#6D28D9', // 7 Люкс-кровать
+      '#9D174D', // 8 Бархатное ложе
+      '#BE185D', // 9 Королевское ложе
+      '#B45309', // 10 Позолота
+      '#D97706', // 11 Золотая перина
+      '#0284C7', // 12 Алмазная кровать
+      '#06B6D4', // 13 Крио-капсула
+      '#7E22CE', // 14 Астрал-ложе
+      '#4F46E5', // 15 Квантовая капсула
+      '#E11D48', // 16 Неоновый трон
     ];
     const blanketPalette = [
+      '#64748B',
       '#3B82F6',
       '#10B981',
+      '#14B8A6',
       '#F59E0B',
+      '#FB923C',
       '#EC4899',
+      '#C084FC',
       '#8B5CF6',
       '#EF4444',
       '#FBBF24',
       '#38BDF8',
+      '#67E8F9',
       '#A855F7',
+      '#818CF8',
       '#22D3EE',
     ];
 
-    const frame = framePalette[Math.min(9, lv - 1)];
-    const blanket = blanketPalette[Math.min(9, lv - 1)];
+    const idx = Math.max(0, Math.min(15, lv - 1));
+    const frame = framePalette[idx];
+    const blanket = blanketPalette[idx];
 
     ctx.fillStyle = 'rgba(0,0,0,0.35)';
     roundedRectPath(ctx, x - 16, y - 16, 34, 36, 7);
@@ -769,7 +813,7 @@ function drawCartoonBed(
       26,
       4.5,
       2,
-      'rgba(255,255,255,0.85)',
+      lv >= 11 ? '#FEF08A' : 'rgba(255,255,255,0.85)',
       INK,
       1
     );
@@ -811,7 +855,18 @@ function drawCartoonBed(
     ctx.restore();
   }
 
-  fillStrokeRounded(ctx, x - 11, y + 10, 22, 11, 5, '#0F172A', '#FBBF24', 1.1);
+  const badgeW = lv >= 10 ? 25 : 22;
+  fillStrokeRounded(
+    ctx,
+    x - badgeW / 2,
+    y + 10,
+    badgeW,
+    11,
+    5,
+    '#0F172A',
+    '#FBBF24',
+    1.1
+  );
   ctx.font = '800 8px Inter, sans-serif';
   ctx.fillStyle = '#FDE68A';
   ctx.textAlign = 'center';
@@ -845,7 +900,6 @@ function drawCartoonDoor(
     TILE_SIZE
   );
 
-  // Проломленная дверь (обломки по краям проёма)
   if (room.locked && room.doorBroken && room.alive) {
     if (isSelected) {
       ctx.strokeStyle = '#FDE047';
@@ -891,12 +945,28 @@ function drawCartoonDoor(
   const cy = dc.y + (horizontal ? 0 : jitter);
   const w = horizontal ? TILE_SIZE - 4 : 16;
   const h = horizontal ? 16 : TILE_SIZE - 4;
+  const repairBlocked = nowMs < (room.repairBlockedUntil ?? 0);
 
   if (isSelected) {
     ctx.strokeStyle = '#FDE047';
     ctx.lineWidth = 2.6;
     roundedRectPath(ctx, cx - w / 2 - 4, cy - h / 2 - 4, w + 8, h + 8, 7);
     ctx.stroke();
+  }
+
+  // Энергетическое свечение дверей 13-16 уровней
+  if (room.doorLevel >= 13) {
+    const pulse = 0.25 + Math.sin(timeSec * 6) * 0.1;
+    ctx.save();
+    ctx.fillStyle =
+      room.doorLevel >= 16
+        ? `rgba(250, 204, 21, ${pulse})`
+        : room.doorLevel >= 14
+          ? `rgba(34, 211, 238, ${pulse})`
+          : `rgba(236, 72, 153, ${pulse})`;
+    roundedRectPath(ctx, cx - w / 2 - 3, cy - h / 2 - 3, w + 6, h + 6, 6);
+    ctx.fill();
+    ctx.restore();
   }
 
   if (nowMs < room.shieldUntil) {
@@ -910,6 +980,15 @@ function drawCartoonDoor(
     ctx.restore();
   }
 
+  if (repairBlocked) {
+    ctx.save();
+    ctx.strokeStyle = '#F97316';
+    ctx.lineWidth = 2.4;
+    roundedRectPath(ctx, cx - w / 2 - 3, cy - h / 2 - 3, w + 6, h + 6, 6);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   if (customDoor) {
     ctx.save();
     ctx.translate(cx, cy);
@@ -917,19 +996,26 @@ function drawCartoonDoor(
     ctx.drawImage(customDoor, -(TILE_SIZE - 4) / 2, -10, TILE_SIZE - 4, 20);
     ctx.restore();
   } else {
+    // 16 этапов эволюции двери
     const doorColors = [
-      { fill: '#B4693E', trim: '#78350F' },
-      { fill: '#9A5B2C', trim: '#CBD5E1' },
-      { fill: '#64748B', trim: '#E2E8F0' },
-      { fill: '#475569', trim: '#F59E0B' },
-      { fill: '#CBD5E1', trim: '#64748B' },
-      { fill: '#F59E0B', trim: '#FEF08A' },
-      { fill: '#38BDF8', trim: '#E0F2FE' },
-      { fill: '#4C1D95', trim: '#C084FC' },
-      { fill: '#EC4899', trim: '#FBCFE8' },
-      { fill: '#06B6D4', trim: '#FEF08A' },
+      { fill: '#C2855A', trim: '#78350F' }, // 1 Фанерная
+      { fill: '#B4693E', trim: '#78350F' }, // 2 Деревянная
+      { fill: '#8C4D27', trim: '#D97706' }, // 3 Дубовая
+      { fill: '#7C5841', trim: '#CBD5E1' }, // 4 Обитая железом
+      { fill: '#64748B', trim: '#E2E8F0' }, // 5 Железная
+      { fill: '#475569', trim: '#F59E0B' }, // 6 Стальная
+      { fill: '#334155', trim: '#38BDF8' }, // 7 Бронедверь
+      { fill: '#CBD5E1', trim: '#475569' }, // 8 Серебряная
+      { fill: '#F59E0B', trim: '#FEF08A' }, // 9 Золотая
+      { fill: '#818CF8', trim: '#E0E7FF' }, // 10 Кристальная
+      { fill: '#38BDF8', trim: '#E0F2FE' }, // 11 Алмазная
+      { fill: '#4C1D95', trim: '#C084FC' }, // 12 Обсидиановая
+      { fill: '#EC4899', trim: '#FBCFE8' }, // 13 Плазма-щит
+      { fill: '#6366F1', trim: '#67E8F9' }, // 14 Квантовая
+      { fill: '#06B6D4', trim: '#FEF08A' }, // 15 Титановая
+      { fill: '#E11D48', trim: '#FEF08A' }, // 16 Омега-барьер
     ];
-    const pal = doorColors[Math.min(9, room.doorLevel - 1)];
+    const pal = doorColors[Math.max(0, Math.min(15, room.doorLevel - 1))];
 
     fillStrokeRounded(ctx, cx - w / 2, cy - h / 2, w, h, 4, pal.fill, INK, 2);
 
@@ -963,6 +1049,7 @@ function drawPlacedBuilding(
   isSelected: boolean,
   roomAlive: boolean,
   isEmpd: boolean,
+  isFrosted: boolean,
   ghostPos: WorldPos,
   recoil: number,
   timeSec: number
@@ -993,7 +1080,8 @@ function drawPlacedBuilding(
     timeSec
   );
 
-  if (isEmpd && building.type === 'turret') {
+  const isWeapon = building.type === 'turret' || building.type === 'tesla';
+  if (isEmpd && isWeapon) {
     ctx.strokeStyle = '#38BDF8';
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -1002,17 +1090,34 @@ function drawPlacedBuilding(
     ctx.moveTo(x + 8, y - 8);
     ctx.lineTo(x - 8, y + 8);
     ctx.stroke();
+  } else if (isFrosted && isWeapon) {
+    ctx.strokeStyle = 'rgba(186, 230, 253, 0.85)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(x, y, 12, 0, Math.PI * 2);
+    ctx.stroke();
   }
 
   if (building.hp < building.maxHp && building.maxHp > 0) {
     drawMiniHpBar(ctx, x, y - 21, 30, building.hp, building.maxHp);
   }
 
-  fillStrokeRounded(ctx, x + 5, y + 6, 15, 12, 4, '#0F172A', '#94A3B8', 1);
+  const lvBadgeW = building.level >= 10 ? 18 : 15;
+  fillStrokeRounded(
+    ctx,
+    x + 20 - lvBadgeW,
+    y + 6,
+    lvBadgeW,
+    12,
+    4,
+    '#0F172A',
+    '#94A3B8',
+    1
+  );
   ctx.font = '800 8px Inter, sans-serif';
   ctx.fillStyle = '#FFFFFF';
   ctx.textAlign = 'center';
-  ctx.fillText(String(building.level), x + 12.5, y + 14.5);
+  ctx.fillText(String(building.level), x + 20 - lvBadgeW / 2, y + 14.5);
 
   ctx.restore();
 }
@@ -1037,7 +1142,21 @@ function drawBuildingSprite(
       if (customBase) {
         ctx.drawImage(customBase, x - 16, y - 16, 32, 32);
       } else {
-        fillStrokeRounded(ctx, x - 14, y - 14, 28, 28, 7, '#334155', INK, 1.8);
+        const baseColor =
+          level >= 13 ? '#1E1B4B' : level >= 8 ? '#1E293B' : '#334155';
+        const baseBorder =
+          level >= 14 ? '#22D3EE' : level >= 10 ? '#F43F5E' : INK;
+        fillStrokeRounded(
+          ctx,
+          x - 14,
+          y - 14,
+          28,
+          28,
+          7,
+          baseColor,
+          baseBorder,
+          level >= 10 ? 2 : 1.8
+        );
       }
 
       if (customGun) {
@@ -1049,58 +1168,156 @@ function drawBuildingSprite(
         return;
       }
 
+      // 16 этапов эволюции турели
       const palette = [
-        '#38BDF8',
-        '#22D3EE',
-        '#34D399',
-        '#A3E635',
-        '#FBBF24',
-        '#FB923C',
-        '#F472B6',
-        '#C084FC',
-        '#F43F5E',
-        '#FEF08A',
-        '#818CF8',
-        '#FFFFFF',
+        '#38BDF8', // 1
+        '#0EA5E9', // 2
+        '#22D3EE', // 3
+        '#34D399', // 4
+        '#10B981', // 5
+        '#A3E635', // 6
+        '#FACC15', // 7
+        '#F59E0B', // 8
+        '#FB923C', // 9
+        '#F472B6', // 10
+        '#E879F9', // 11
+        '#C084FC', // 12
+        '#F43F5E', // 13
+        '#818CF8', // 14
+        '#FEF08A', // 15
+        '#FFFFFF', // 16
       ];
-      const col = palette[Math.min(11, level - 1)];
+      const col = palette[Math.max(0, Math.min(15, level - 1))];
 
       ctx.save();
       ctx.translate(x, y);
       ctx.rotate(angle);
-      if (level >= 3) {
+
+      // Эволюция стволов: 1 -> 2 -> 3 ствола
+      if (level >= 10) {
+        fillStrokeRounded(ctx, 1 - kick, -8.5, 16, 4, 2, col, INK, 1.3);
+        fillStrokeRounded(ctx, 3 - kick, -2.2, 17, 4.4, 2, col, INK, 1.4);
+        fillStrokeRounded(ctx, 1 - kick, 4.5, 16, 4, 2, col, INK, 1.3);
+      } else if (level >= 4) {
         fillStrokeRounded(ctx, 1 - kick, -6.5, 16, 4.5, 2, col, INK, 1.5);
         fillStrokeRounded(ctx, 1 - kick, 2, 16, 4.5, 2, col, INK, 1.5);
       } else {
         fillStrokeRounded(ctx, 1 - kick, -3.5, 16, 7, 3, col, INK, 1.6);
       }
+
       ctx.fillStyle = col;
       ctx.strokeStyle = INK;
       ctx.lineWidth = 1.8;
       ctx.beginPath();
-      ctx.arc(0, 0, 9.5, 0, Math.PI * 2);
+      ctx.arc(0, 0, level >= 10 ? 10 : 9.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = 'rgba(255,255,255,0.45)';
-      ctx.beginPath();
-      ctx.arc(-3, -3, 3, 0, Math.PI * 2);
-      ctx.fill();
+
+      // Энергоядро на высоких уровнях (13-16)
+      if (level >= 13) {
+        ctx.fillStyle =
+          level >= 16
+            ? '#22D3EE'
+            : `rgba(254, 240, 138, ${0.7 + Math.sin(timeSec * 10) * 0.3})`;
+        ctx.beginPath();
+        ctx.arc(0, 0, 4.2, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = 'rgba(255,255,255,0.45)';
+        ctx.beginPath();
+        ctx.arc(-3, -3, 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.restore();
       return;
     }
 
-    case 'barricade': {
-      const cols = [
-        '#A16207',
-        '#64748B',
-        '#475569',
-        '#334155',
-        '#0EA5E9',
+    case 'tesla': {
+      // 6 этапов Тесла-вышки
+      const orbColors = [
+        '#38BDF8',
         '#22D3EE',
+        '#67E8F9',
+        '#818CF8',
+        '#C084FC',
+        '#FEF08A',
       ];
-      const fill = cols[Math.min(5, level - 1)];
+      const orb = orbColors[Math.max(0, Math.min(5, level - 1))];
+      fillStrokeRounded(ctx, x - 14, y - 13, 28, 26, 7, '#1E293B', INK, 1.8);
+      fillStrokeRounded(ctx, x - 8, y + 2, 16, 6, 3, '#B45309', INK, 1.4);
+      fillStrokeRounded(ctx, x - 6, y - 5, 12, 6, 3, '#D97706', INK, 1.4);
+
+      const pulse = 0.8 + Math.sin(timeSec * 12) * 0.2;
+      ctx.fillStyle = `rgba(56, 189, 248, ${0.42 * pulse})`;
+      ctx.beginPath();
+      ctx.arc(x, y - 9, level >= 4 ? 11.5 : 10, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = orb;
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(x, y - 9, level >= 4 ? 6.8 : 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      return;
+    }
+
+    case 'clover': {
+      // 4 этапа Клевера удачи
+      const leafPalette = ['#34D399', '#10B981', '#FACC15', '#38BDF8'];
+      const leafColor = leafPalette[Math.max(0, Math.min(3, level - 1))];
+      fillStrokeRounded(
+        ctx,
+        x - 13,
+        y - 13,
+        26,
+        26,
+        7,
+        level >= 3 ? '#422006' : '#064E3B',
+        INK,
+        1.8
+      );
+      ctx.fillStyle = leafColor;
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 1.4;
+      const offsets = [
+        [-4.5, -4.5],
+        [4.5, -4.5],
+        [-4.5, 4.5],
+        [4.5, 4.5],
+      ];
+      for (const [ox, oy] of offsets) {
+        ctx.beginPath();
+        ctx.arc(x + ox, y + oy, 4.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#FEF9C3';
+      ctx.beginPath();
+      ctx.arc(x, y, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+      return;
+    }
+
+    case 'barricade': {
+      // 10 этапов Баррикады
+      const cols = [
+        '#92400E', // 1 Тумба
+        '#A16207', // 2 Шкаф-баррикада
+        '#78350F', // 3 Дубовый щит
+        '#64748B', // 4 Стальной блок
+        '#475569', // 5 Бетонный дот
+        '#334155', // 6 Бронестена
+        '#1E293B', // 7 Композит-блок
+        '#0EA5E9', // 8 Титан-щит
+        '#22D3EE', // 9 Силовой куб
+        '#7C3AED', // 10 Монолит
+      ];
+      const fill = cols[Math.max(0, Math.min(9, level - 1))];
       fillStrokeRounded(ctx, x - 16, y - 15, 32, 30, 6, fill, INK, 2.2);
-      ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+      ctx.strokeStyle =
+        level >= 9 ? '#FEF08A' : 'rgba(255,255,255,0.35)';
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.moveTo(x - 11, y - 5);
@@ -1108,7 +1325,7 @@ function drawBuildingSprite(
       ctx.moveTo(x - 11, y + 5);
       ctx.lineTo(x + 11, y + 5);
       ctx.stroke();
-      ctx.fillStyle = '#FDE047';
+      ctx.fillStyle = level >= 8 ? '#67E8F9' : '#FDE047';
       ctx.beginPath();
       ctx.arc(x - 10, y - 10, 1.8, 0, Math.PI * 2);
       ctx.arc(x + 10, y - 10, 1.8, 0, Math.PI * 2);
@@ -1119,18 +1336,22 @@ function drawBuildingSprite(
     }
 
     case 'console': {
+      // 10 этапов Приставки
+      const screenPalette = [
+        '#8B5CF6',
+        '#7C3AED',
+        '#6366F1',
+        '#3B82F6',
+        '#0EA5E9',
+        '#22D3EE',
+        '#10B981',
+        '#F59E0B',
+        '#EC4899',
+        '#FEF08A',
+      ];
+      const scr = screenPalette[Math.max(0, Math.min(9, level - 1))];
       fillStrokeRounded(ctx, x - 15, y - 12, 30, 24, 6, '#1E293B', INK, 1.8);
-      fillStrokeRounded(
-        ctx,
-        x - 11,
-        y - 8,
-        22,
-        13,
-        3,
-        level >= 4 ? '#38BDF8' : '#8B5CF6',
-        INK,
-        1.2
-      );
+      fillStrokeRounded(ctx, x - 11, y - 8, 22, 13, 3, scr, INK, 1.2);
       ctx.fillStyle = '#FACC15';
       ctx.beginPath();
       ctx.arc(x - 6, y + 8, 2.2, 0, Math.PI * 2);
@@ -1139,7 +1360,7 @@ function drawBuildingSprite(
       ctx.beginPath();
       ctx.arc(x + 6, y + 8, 2.2, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#FEF08A';
+      ctx.fillStyle = level >= 10 ? '#0F172A' : '#FEF08A';
       ctx.beginPath();
       ctx.moveTo(x + 1, y - 6);
       ctx.lineTo(x - 3, y - 1);
@@ -1153,8 +1374,18 @@ function drawBuildingSprite(
     }
 
     case 'mine': {
-      const oreColors = ['#D97706', '#CBD5E1', '#FACC15', '#38BDF8', '#E879F9'];
-      const ore = oreColors[Math.min(4, level - 1)];
+      // 8 этапов Шахты
+      const oreColors = [
+        '#64748B', // 1 Уголь
+        '#D97706', // 2 Медь
+        '#94A3B8', // 3 Железо
+        '#E2E8F0', // 4 Серебро
+        '#FACC15', // 5 Золото
+        '#34D399', // 6 Изумруд
+        '#38BDF8', // 7 Алмаз
+        '#E879F9', // 8 Неон
+      ];
+      const ore = oreColors[Math.max(0, Math.min(7, level - 1))];
       fillStrokeRounded(ctx, x - 14, y - 12, 28, 24, 6, '#44403C', INK, 1.8);
       ctx.fillStyle = ore;
       ctx.strokeStyle = INK;
@@ -1178,8 +1409,18 @@ function drawBuildingSprite(
     }
 
     case 'repair': {
-      fillStrokeRounded(ctx, x - 14, y - 12, 28, 24, 6, '#065F46', INK, 1.8);
-      ctx.fillStyle = '#34D399';
+      fillStrokeRounded(
+        ctx,
+        x - 14,
+        y - 12,
+        28,
+        24,
+        6,
+        level >= 6 ? '#0E7490' : '#065F46',
+        INK,
+        1.8
+      );
+      ctx.fillStyle = level >= 6 ? '#22D3EE' : '#34D399';
       ctx.strokeStyle = INK;
       ctx.lineWidth = 1.6;
       ctx.beginPath();
@@ -1193,7 +1434,17 @@ function drawBuildingSprite(
     }
 
     case 'atm': {
-      fillStrokeRounded(ctx, x - 13, y - 15, 26, 30, 6, '#F59E0B', INK, 1.8);
+      fillStrokeRounded(
+        ctx,
+        x - 13,
+        y - 15,
+        26,
+        30,
+        6,
+        level >= 4 ? '#38BDF8' : '#F59E0B',
+        INK,
+        1.8
+      );
       fillStrokeRounded(ctx, x - 9, y - 11, 18, 10, 3, '#0F172A', INK, 1);
       ctx.font = '900 10px Rubik, sans-serif';
       ctx.fillStyle = '#4ADE80';
@@ -1206,7 +1457,10 @@ function drawBuildingSprite(
     case 'thorns': {
       fillStrokeRounded(ctx, x - 13, y - 13, 26, 26, 7, '#312E81', INK, 1.8);
       const pulse = 0.75 + Math.sin(timeSec * 8) * 0.25;
-      ctx.fillStyle = `rgba(250, 204, 21, ${pulse})`;
+      ctx.fillStyle =
+        level >= 4
+          ? `rgba(56, 189, 248, ${pulse})`
+          : `rgba(250, 204, 21, ${pulse})`;
       ctx.strokeStyle = INK;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
@@ -1232,7 +1486,7 @@ function drawBuildingSprite(
       ctx.moveTo(x - 11, y - 2);
       ctx.lineTo(x + 11, y - 2);
       ctx.stroke();
-      ctx.fillStyle = '#38BDF8';
+      ctx.fillStyle = level >= 4 ? '#0284C7' : '#38BDF8';
       ctx.beginPath();
       ctx.arc(x, y + 6, 4.5, 0, Math.PI * 2);
       ctx.fill();
@@ -1241,7 +1495,7 @@ function drawBuildingSprite(
 
     case 'shield': {
       fillStrokeRounded(ctx, x - 13, y - 13, 26, 26, 7, '#0C4A6E', INK, 1.8);
-      ctx.fillStyle = '#38BDF8';
+      ctx.fillStyle = level >= 3 ? '#7DD3FC' : '#38BDF8';
       ctx.strokeStyle = INK;
       ctx.lineWidth = 1.6;
       ctx.beginPath();
@@ -1259,7 +1513,7 @@ function drawBuildingSprite(
 
     case 'trap': {
       fillStrokeRounded(ctx, x - 13, y - 13, 26, 26, 7, '#3F2D20', INK, 1.8);
-      ctx.strokeStyle = '#FDBA74';
+      ctx.strokeStyle = level >= 3 ? '#38BDF8' : '#FDBA74';
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.arc(x, y, 9, 0, Math.PI * 2);
@@ -1275,7 +1529,7 @@ function drawBuildingSprite(
 
     case 'amplifier': {
       fillStrokeRounded(ctx, x - 14, y - 14, 28, 28, 7, '#581C87', INK, 1.8);
-      ctx.fillStyle = '#F43F5E';
+      ctx.fillStyle = level >= 3 ? '#FACC15' : '#F43F5E';
       ctx.strokeStyle = INK;
       ctx.lineWidth = 1.6;
       ctx.beginPath();
@@ -1292,8 +1546,8 @@ function drawBuildingSprite(
       fillStrokeRounded(ctx, x - 14, y - 14, 28, 28, 7, '#0F172A', INK, 1.8);
       ctx.save();
       ctx.translate(x, y);
-      ctx.rotate(timeSec * 5);
-      ctx.strokeStyle = '#22D3EE';
+      ctx.rotate(timeSec * (4 + level));
+      ctx.strokeStyle = level >= 3 ? '#F472B6' : '#22D3EE';
       ctx.lineWidth = 2.6;
       ctx.beginPath();
       ctx.moveTo(-9, 0);
@@ -1423,10 +1677,13 @@ function drawCartoonGhost(
   timeSec: number
 ): void {
   const customGhost = getDormAsset('ghost');
+  const mId = ghost.monsterId ?? 'reaper';
   const isRaging = nowMs < ghost.rageUntil || isBloodMoon;
+  const isPhaseShift = nowMs < (ghost.phaseShiftUntil ?? 0);
   const isSlowed = nowMs < ghost.slowUntil;
   const isStunned = nowMs < ghost.stunUntil;
   const isHealing = ghost.aiState === 'healing';
+  const isRetreating = ghost.aiState === 'retreating';
 
   const hitElapsed = nowMs - ghost.lastAttackAt;
   const lunge =
@@ -1442,15 +1699,21 @@ function drawCartoonGhost(
   ctx.save();
   ctx.translate(mx, my);
 
-  if (isRaging || isHealing || isSlowed) {
-    const auraColor = isRaging
-      ? 'rgba(244, 63, 94, 0.45)'
-      : isHealing
-        ? 'rgba(52, 211, 153, 0.38)'
-        : 'rgba(56, 189, 248, 0.36)';
+  if (isPhaseShift) {
+    ctx.globalAlpha = 0.52;
+  }
+
+  if (isRaging || isHealing || isSlowed || isPhaseShift) {
+    const auraColor = isPhaseShift
+      ? 'rgba(34, 211, 238, 0.45)'
+      : isRaging
+        ? 'rgba(244, 63, 94, 0.45)'
+        : isHealing
+          ? 'rgba(52, 211, 153, 0.38)'
+          : 'rgba(56, 189, 248, 0.36)';
     ctx.fillStyle = auraColor;
     ctx.beginPath();
-    ctx.arc(0, 0, 30 + Math.sin(timeSec * 10) * 3, 0, Math.PI * 2);
+    ctx.arc(0, 0, 31 + Math.sin(timeSec * 10) * 3, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -1465,18 +1728,46 @@ function drawCartoonGhost(
     ctx.drawImage(customGhost, -22, -24, 44, 44);
     ctx.restore();
   } else {
-    const bodyColor = isRaging
-      ? '#E11D48'
-      : isSlowed
-        ? '#38BDF8'
-        : ghost.level >= 7
-          ? '#BE123C'
-          : ghost.level >= 4
-            ? '#9333EA'
-            : '#7C3AED';
-    const bodyHighlight = isRaging ? '#FB7185' : isSlowed ? '#BAE6FD' : '#C084FC';
+    const scale = (mId === 'berserker' ? 1.1 : 1) + Math.min(0.14, (ghost.level - 1) * 0.008);
+    ctx.save();
+    ctx.scale(scale, scale);
 
+    if (mId === 'vampire') {
+      const flap = Math.sin(timeSec * 11) * 4;
+      ctx.fillStyle = '#4C0519';
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(-14, -4);
+      ctx.lineTo(-29, -12 + flap);
+      ctx.lineTo(-24, 6 + flap * 0.5);
+      ctx.lineTo(-14, 4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(14, -4);
+      ctx.lineTo(29, -12 + flap);
+      ctx.lineTo(24, 6 + flap * 0.5);
+      ctx.lineTo(14, 4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    const paletteMap = {
+      reaper: { body: '#7C3AED', hi: '#C084FC', eye: '#FFFFFF', pupil: '#0F172A' },
+      vampire: { body: '#9F1239', hi: '#FB7185', eye: '#FEF08A', pupil: '#DC2626' },
+      phantom: { body: '#0891B2', hi: '#67E8F9', eye: '#ECFEFF', pupil: '#0284C7' },
+      berserker: { body: '#C2410C', hi: '#FDBA74', eye: '#FEF08A', pupil: '#7F1D1D' },
+      lich: { body: '#1D4ED8', hi: '#7DD3FC', eye: '#E0F2FE', pupil: '#0284C7' },
+    } as const;
+
+    const pal = paletteMap[mId];
+    const bodyColor = isRaging && mId !== 'lich' ? '#E11D48' : pal.body;
     const sway = Math.sin(timeSec * 8) * 2.5;
+
     ctx.fillStyle = bodyColor;
     ctx.strokeStyle = INK;
     ctx.lineWidth = 2.4;
@@ -1491,40 +1782,118 @@ function drawCartoonGhost(
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = bodyHighlight;
+    ctx.fillStyle = pal.hi;
     ctx.globalAlpha = 0.42;
     ctx.beginPath();
     ctx.ellipse(-5, -10, 7, 4, -0.35, 0, Math.PI * 2);
     ctx.fill();
-    ctx.globalAlpha = 1;
+    ctx.globalAlpha = isPhaseShift ? 0.52 : 1;
 
-    const hornScale = 1 + Math.min(0.75, (ghost.level - 1) * 0.08);
-    ctx.fillStyle = isRaging ? '#FDE047' : '#F59E0B';
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 2;
+    // Плавный рост рогов по 18 уровням
+    const hornScale = 1 + Math.min(0.8, (ghost.level - 1) * 0.047);
+    if (mId === 'lich') {
+      ctx.fillStyle = '#7DD3FC';
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(-12, -13);
+      ctx.lineTo(-14, -24);
+      ctx.lineTo(-6, -18);
+      ctx.lineTo(0, -27);
+      ctx.lineTo(6, -18);
+      ctx.lineTo(14, -24);
+      ctx.lineTo(12, -13);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
 
-    ctx.beginPath();
-    ctx.moveTo(-11, -13);
-    ctx.quadraticCurveTo(-19 * hornScale, -26 * hornScale, -7, -18);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
+      for (let i = 0; i < 2; i += 1) {
+        const ang = timeSec * 3.5 + i * Math.PI;
+        ctx.fillStyle = '#BAE6FD';
+        ctx.beginPath();
+        ctx.arc(Math.cos(ang) * 23, Math.sin(ang) * 14, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (mId === 'vampire') {
+      ctx.fillStyle = '#1E102E';
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(-16, -6);
+      ctx.lineTo(-20, -20);
+      ctx.lineTo(-8, -14);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(16, -6);
+      ctx.lineTo(20, -20);
+      ctx.lineTo(8, -14);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else if (mId === 'phantom') {
+      ctx.fillStyle = '#67E8F9';
+      ctx.beginPath();
+      ctx.arc(0, -20 + Math.sin(timeSec * 8) * 2, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      const thick = mId === 'berserker' ? 1.32 : 1;
+      ctx.fillStyle = mId === 'berserker' ? '#FDE047' : '#F59E0B';
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-11, -13);
+      ctx.quadraticCurveTo(
+        -20 * hornScale * thick,
+        -27 * hornScale * thick,
+        -6,
+        -18
+      );
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
 
-    ctx.beginPath();
-    ctx.moveTo(11, -13);
-    ctx.quadraticCurveTo(19 * hornScale, -26 * hornScale, 7, -18);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(11, -13);
+      ctx.quadraticCurveTo(
+        20 * hornScale * thick,
+        -27 * hornScale * thick,
+        6,
+        -18
+      );
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    if (mId === 'reaper') {
+      ctx.strokeStyle = '#94A3B8';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(dir * 16, 12);
+      ctx.lineTo(dir * 21, -14);
+      ctx.stroke();
+      ctx.fillStyle = '#E2E8F0';
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(dir * 21, -14);
+      ctx.quadraticCurveTo(dir * 32, -16, dir * 28, -5);
+      ctx.lineTo(dir * 20, -10);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
 
     const eyeShift = dir * 2.5;
-    ctx.fillStyle = isRaging ? '#FEF08A' : '#FFFFFF';
+    ctx.fillStyle = isRaging ? '#FEF08A' : pal.eye;
     ctx.beginPath();
     ctx.ellipse(-6 + eyeShift, -3, 4.2, 4.8, 0, 0, Math.PI * 2);
     ctx.ellipse(6 + eyeShift, -3, 4.2, 4.8, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = isRaging ? '#DC2626' : '#0F172A';
+    ctx.fillStyle = isRaging ? '#DC2626' : pal.pupil;
     ctx.beginPath();
     ctx.arc(-5.5 + eyeShift + dir, -2.5, 2, 0, Math.PI * 2);
     ctx.arc(6.5 + eyeShift + dir, -2.5, 2, 0, Math.PI * 2);
@@ -1546,14 +1915,28 @@ function drawCartoonGhost(
     ctx.closePath();
     ctx.fill();
     ctx.fillStyle = '#FFFFFF';
-    ctx.beginPath();
-    ctx.moveTo(-4 + eyeShift, 5);
-    ctx.lineTo(-2 + eyeShift, 9);
-    ctx.lineTo(0 + eyeShift, 5);
-    ctx.lineTo(2 + eyeShift, 9);
-    ctx.lineTo(4 + eyeShift, 5);
-    ctx.closePath();
-    ctx.fill();
+    if (mId === 'vampire') {
+      ctx.beginPath();
+      ctx.moveTo(-5 + eyeShift, 5);
+      ctx.lineTo(-3 + eyeShift, 11.5);
+      ctx.lineTo(-1 + eyeShift, 5);
+      ctx.moveTo(1 + eyeShift, 5);
+      ctx.lineTo(3 + eyeShift, 11.5);
+      ctx.lineTo(5 + eyeShift, 5);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      ctx.beginPath();
+      ctx.moveTo(-4 + eyeShift, 5);
+      ctx.lineTo(-2 + eyeShift, 9);
+      ctx.lineTo(0 + eyeShift, 5);
+      ctx.lineTo(2 + eyeShift, 9);
+      ctx.lineTo(4 + eyeShift, 5);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    ctx.restore();
   }
 
   if (isStunned) {
@@ -1571,23 +1954,45 @@ function drawCartoonGhost(
 
   ctx.restore();
 
+  // Полоса HP, уровень (до УР.18) и статус отступления/лечения
   const barW = 54;
   const barH = 6;
   const bx = mx - barW / 2;
-  const by = my - 35;
+  const by = my - 37;
 
   fillStrokeRounded(ctx, bx, by, barW, barH, 3, '#0F172A', INK, 1.4);
   const ratio =
     ghost.maxHp > 0 ? Math.max(0, Math.min(1, ghost.hp / ghost.maxHp)) : 0;
-  ctx.fillStyle = isRaging ? '#FB7185' : '#F43F5E';
+  ctx.fillStyle = isHealing ? '#34D399' : isRaging ? '#FB7185' : '#F43F5E';
   roundedRectPath(ctx, bx + 1, by + 1, (barW - 2) * ratio, barH - 2, 2);
   ctx.fill();
 
-  fillStrokeRounded(ctx, mx - 18, by - 14, 36, 13, 6, '#1E1B4B', '#C084FC', 1.2);
+  const lvlW = ghost.level >= 10 ? 40 : 36;
+  fillStrokeRounded(
+    ctx,
+    mx - lvlW / 2,
+    by - 14,
+    lvlW,
+    13,
+    6,
+    '#1E1B4B',
+    '#C084FC',
+    1.2
+  );
   ctx.font = '900 8.5px Inter, sans-serif';
   ctx.fillStyle = '#F5D0FE';
   ctx.textAlign = 'center';
   ctx.fillText(`УР.${ghost.level}`, mx, by - 4.5);
+
+  if (isRetreating || isHealing) {
+    const stText = isHealing ? 'ЛЕЧИТСЯ' : 'ОТСТУПАЕТ';
+    ctx.font = '800 8px Inter, sans-serif';
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = INK;
+    ctx.strokeText(stText, mx, by - 18);
+    ctx.fillStyle = '#6EE7B7';
+    ctx.fillText(stText, mx, by - 18);
+  }
 }
 
 export function renderDormWorld(
@@ -1605,14 +2010,16 @@ export function renderDormWorld(
   doorShakes: Record<number, number>,
   turretRecoils: Record<string, number>,
   projectiles: LocalProjectile[],
+  lightningBolts: LightningBoltFx[],
   particles: LocalParticle[],
   floatingTexts: LocalFloatingText[],
-  empRings: EmpRingFx[],
+  specialRings: SpecialRingFx[],
   joystick: JoystickVisual,
   nowMs: number,
   timeSec: number
 ): void {
   const isBloodMoon = nowMs < state.bloodMoonUntil;
+  const isGoldRush = nowMs < (state.goldRushUntil ?? 0);
 
   ctx.clearRect(0, 0, viewW, viewH);
   ctx.fillStyle = '#0C0F1A';
@@ -1671,13 +2078,13 @@ export function renderDormWorld(
     drawRunningSurvivor(ctx, actor, pos.x, pos.y, actor.uid === currentUid, timeSec);
   });
 
-  for (const ring of empRings) {
+  for (const ring of specialRings) {
     ctx.save();
     ctx.globalAlpha = Math.max(0, 1 - ring.progress);
-    ctx.strokeStyle = '#38BDF8';
-    ctx.lineWidth = 4;
+    ctx.strokeStyle = ring.color;
+    ctx.lineWidth = 4.5;
     ctx.beginPath();
-    ctx.arc(ring.x, ring.y, 20 + ring.progress * 210, 0, Math.PI * 2);
+    ctx.arc(ring.x, ring.y, 20 + ring.progress * 215, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
   }
@@ -1691,6 +2098,28 @@ export function renderDormWorld(
     nowMs,
     timeSec
   );
+
+  for (const bolt of lightningBolts) {
+    const alpha = Math.max(0, bolt.life / bolt.maxLife);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = bolt.color;
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(bolt.x1, bolt.y1);
+    const segments = 5;
+    for (let i = 1; i < segments; i += 1) {
+      const t = i / segments;
+      const mx =
+        bolt.x1 + (bolt.x2 - bolt.x1) * t + (Math.random() - 0.5) * 14;
+      const my =
+        bolt.y1 + (bolt.y2 - bolt.y1) * t + (Math.random() - 0.5) * 14;
+      ctx.lineTo(mx, my);
+    }
+    ctx.lineTo(bolt.x2, bolt.y2);
+    ctx.stroke();
+    ctx.restore();
+  }
 
   for (const p of projectiles) {
     const px = p.x + (p.tx - p.x) * p.progress;
@@ -1739,25 +2168,26 @@ export function renderDormWorld(
 
   ctx.restore();
 
-  // Виньетка Кровавой луны
-  if (isBloodMoon) {
+  if (isBloodMoon || isGoldRush) {
     ctx.save();
     const edgeGrad = ctx.createRadialGradient(
       viewW / 2,
       viewH / 2,
-      Math.min(viewW, viewH) * 0.28,
+      Math.min(viewW, viewH) * 0.3,
       viewW / 2,
       viewH / 2,
       Math.max(viewW, viewH) * 0.72
     );
-    edgeGrad.addColorStop(0, 'rgba(225, 29, 72, 0)');
-    edgeGrad.addColorStop(1, 'rgba(225, 29, 72, 0.24)');
+    edgeGrad.addColorStop(0, 'rgba(0,0,0,0)');
+    edgeGrad.addColorStop(
+      1,
+      isBloodMoon ? 'rgba(225, 29, 72, 0.24)' : 'rgba(250, 204, 21, 0.16)'
+    );
     ctx.fillStyle = edgeGrad;
     ctx.fillRect(0, 0, viewW, viewH);
     ctx.restore();
   }
 
-  // Виртуальный джойстик
   if (joystick.active) {
     ctx.save();
     ctx.fillStyle = 'rgba(15, 23, 42, 0.35)';

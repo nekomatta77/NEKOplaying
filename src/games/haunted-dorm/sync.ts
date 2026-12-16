@@ -1,7 +1,13 @@
 import { ref, runTransaction, set, update } from 'firebase/database';
 import { db, getServerNow } from '../../lib/firebase';
 import type { AvatarId, PlayerProfile, RoomPlayer } from '../../types/platform';
-import { DOOR_LEVELS, getBedMaxHp, getGhostBaseStat } from './catalog';
+import {
+  DOOR_LEVELS,
+  getBedMaxHp,
+  getBuildingMaxHp,
+  getGhostEffectiveMaxHp,
+  pickRandomMonsterId,
+} from './catalog';
 import {
   DORM_ROOMS,
   GHOST_SPAWN_TILE,
@@ -10,12 +16,17 @@ import {
 } from './map';
 import {
   BLOOD_MOON_INTERVAL_MS,
+  GOLD_RUSH_MAX_DELAY_MS,
+  GOLD_RUSH_MIN_DELAY_MS,
   NIGHT_DURATION_SEC,
   PREP_DURATION_MS,
+  tileKey,
+  type BuildingType,
   type DormRoomState,
   type HauntedDormMode,
   type HauntedDormState,
   type HunterInputState,
+  type PlacedBuilding,
   type SurvivorActor,
 } from './types';
 
@@ -29,6 +40,34 @@ const BOT_POOL: readonly { name: string; avatar: AvatarId }[] = [
 ];
 
 const TARGET_SURVIVOR_COUNT = 6;
+
+interface StarterPerkDef {
+  type: BuildingType;
+  level: number;
+  label: string;
+}
+
+const SMALL_ROOM_PERKS: readonly StarterPerkDef[] = [
+  { type: 'console', level: 1, label: 'Бонус: Приставка' },
+  { type: 'mine', level: 1, label: 'Бонус: Шахта' },
+  { type: 'clover', level: 1, label: 'Бонус: Клевер' },
+  { type: 'atm', level: 1, label: 'Бонус: Терминал' },
+  { type: 'turret', level: 2, label: 'Бонус: Пушка У2' },
+  { type: 'charm', level: 1, label: 'Бонус: Оберег' },
+];
+
+const MEDIUM_ROOM_PERKS: readonly StarterPerkDef[] = [
+  { type: 'turret', level: 2, label: 'Бонус: Пушка У2' },
+  { type: 'repair', level: 1, label: 'Бонус: Верстак' },
+  { type: 'barricade', level: 2, label: 'Бонус: Баррикада У2' },
+  { type: 'amplifier', level: 1, label: 'Бонус: Усилитель' },
+  { type: 'fridge', level: 1, label: 'Бонус: Холод' },
+  { type: 'clover', level: 1, label: 'Бонус: Клевер' },
+];
+
+function randomRange(min: number, max: number): number {
+  return min + Math.floor(Math.random() * Math.max(1, max - min));
+}
 
 function resolveMode(rawMode?: string): HauntedDormMode {
   if (rawMode === 'nightmare' || rawMode === 'hunter' || rawMode === 'coop') {
@@ -47,7 +86,7 @@ export function isHauntedDormState(value: unknown): value is HauntedDormState {
     Boolean(c.dormRooms) &&
     Boolean(c.survivors) &&
     Boolean(c.ghost) &&
-    typeof c.ghost?.souls === 'number'
+    typeof c.ghost?.monsterId === 'string'
   );
 }
 
@@ -61,6 +100,8 @@ export function createInitialHauntedDormState(
   const startedAt = prepEndsAt;
   const endsAt = startedAt + NIGHT_DURATION_SEC * 1000;
   const nextBloodMoonAt = startedAt + BLOOD_MOON_INTERVAL_MS;
+  const nextGoldRushAt =
+    startedAt + randomRange(GOLD_RUSH_MIN_DELAY_MS, GOLD_RUSH_MAX_DELAY_MS);
 
   let hunterUid: string | null = null;
   if (mode === 'hunter' && players.length >= 2) {
@@ -68,9 +109,45 @@ export function createInitialHauntedDormState(
     hunterUid = pick.uid;
   }
 
+  const smallPool = [...SMALL_ROOM_PERKS].sort(() => Math.random() - 0.5);
+  const medPool = [...MEDIUM_ROOM_PERKS].sort(() => Math.random() - 0.5);
+  const medWithPerkCount = 3;
+  let medAssigned = 0;
+
   const initialBedHp = getBedMaxHp(1);
   const dormRooms: Record<string, DormRoomState> = {};
+
   for (const def of DORM_ROOMS) {
+    const tiles: Record<string, PlacedBuilding | null> = {};
+    let starterPerkLabel: string | null = null;
+
+    let chosenPerk: StarterPerkDef | null = null;
+    if (def.sizeTag === 'S') {
+      chosenPerk = smallPool.shift() ?? SMALL_ROOM_PERKS[0];
+    } else if (def.sizeTag === 'M' && medAssigned < medWithPerkCount) {
+      if (Math.random() < 0.8 || medAssigned < 2) {
+        chosenPerk = medPool.shift() ?? MEDIUM_ROOM_PERKS[0];
+        medAssigned += 1;
+      }
+    }
+
+    if (chosenPerk && def.buildableTiles.length > 0) {
+      const sortedTiles = [...def.buildableTiles].sort(
+        (a, b) =>
+          Math.hypot(b.col - def.insideTile.col, b.row - def.insideTile.row) -
+          Math.hypot(a.col - def.insideTile.col, a.row - def.insideTile.row)
+      );
+      const spot = sortedTiles[0];
+      const hp = getBuildingMaxHp(chosenPerk.type, chosenPerk.level);
+      tiles[tileKey(spot.col, spot.row)] = {
+        type: chosenPerk.type,
+        level: chosenPerk.level,
+        hp,
+        maxHp: hp,
+      };
+      starterPerkLabel = chosenPerk.label;
+    }
+
     dormRooms[String(def.index)] = {
       index: def.index,
       ownerUid: null,
@@ -95,8 +172,12 @@ export function createInitialHauntedDormState(
       trapCooldownUntil: 0,
       charmCooldownUntil: 0,
       empUntil: 0,
+      frostSlowUntil: 0,
+      repairBlockedUntil: 0,
+      lastCloverAt: startedAt,
+      starterPerkLabel,
       survivedSec: 0,
-      tiles: {},
+      tiles,
     };
   }
 
@@ -155,7 +236,8 @@ export function createInitialHauntedDormState(
   }
 
   const ghostSpawn = tileToWorldCenter(GHOST_SPAWN_TILE);
-  const ghostBase = getGhostBaseStat(1, mode);
+  const monsterId = pickRandomMonsterId();
+  const initialMaxHp = getGhostEffectiveMaxHp(1, 0, mode, monsterId);
 
   const state: HauntedDormState = {
     phase: 'prep',
@@ -166,11 +248,14 @@ export function createInitialHauntedDormState(
     endsAt,
     bloodMoonUntil: 0,
     nextBloodMoonAt,
+    goldRushUntil: 0,
+    nextGoldRushAt,
     winner: null,
     winReason: null,
     survivors,
     dormRooms,
     ghost: {
+      monsterId,
       x: ghostSpawn.x,
       y: ghostSpawn.y,
       vx: 0,
@@ -179,17 +264,21 @@ export function createInitialHauntedDormState(
       moving: false,
       level: 1,
       xp: 0,
-      hp: ghostBase.maxHp,
-      maxHp: ghostBase.maxHp,
+      hp: initialMaxHp,
+      maxHp: initialMaxHp,
       souls: 0,
       dmgUpgrades: 0,
       hpUpgrades: 0,
       speedUpgrades: 0,
+      cdUpgrades: 0,
       aiState: 'waiting',
       targetRoomIndex: null,
       targetRunnerUid: null,
+      siegeRoomIndex: null,
+      siegeStartedAt: 0,
       rageUntil: 0,
       dashUntil: 0,
+      phaseShiftUntil: 0,
       slowUntil: 0,
       slowFactor: 0,
       stunUntil: 0,
@@ -198,12 +287,14 @@ export function createInitialHauntedDormState(
       lastAttackY: ghostSpawn.y,
       lastAttackDmg: 0,
       lastRageAt: 0,
-      lastEmpAt: 0,
+      lastSpecialAt: 0,
       lastDashAt: 0,
-      lastEmpFxAt: 0,
+      lastSpecialFxAt: 0,
+      lastSpecialFxType: null,
       lastUpgradeProcessedAt: 0,
     },
     hunterInput: {
+      selectedMonsterId: monsterId,
       x: ghostSpawn.x,
       y: ghostSpawn.y,
       vx: 0,
@@ -211,7 +302,7 @@ export function createInitialHauntedDormState(
       facing: 'left',
       moving: false,
       rageRequestedAt: 0,
-      empRequestedAt: 0,
+      specialRequestedAt: 0,
       dashRequestedAt: 0,
       upgradeStat: null,
       upgradeRequestedAt: 0,
