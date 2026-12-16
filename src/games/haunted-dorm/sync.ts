@@ -1,17 +1,21 @@
-import { ref, set, update } from 'firebase/database';
+import { ref, runTransaction, set, update } from 'firebase/database';
 import { db, getServerNow } from '../../lib/firebase';
 import type { AvatarId, PlayerProfile, RoomPlayer } from '../../types/platform';
+import { DOOR_LEVELS, getGhostStat } from './catalog';
 import {
-  ALTAR_POS,
-  DOOR_LEVELS,
+  DORM_ROOMS,
+  GHOST_SPAWN_TILE,
+  PLAYER_SPAWN_TILES,
+  tileToWorldCenter,
+} from './map';
+import {
   NIGHT_DURATION_SEC,
   PREP_DURATION_MS,
-  ROOM_LAYOUTS,
-  getMonsterStatForLevel,
   type DormRoomState,
   type HauntedDormMode,
   type HauntedDormState,
-  type HunterCommand,
+  type HunterInputState,
+  type SurvivorActor,
 } from './types';
 
 const BOT_POOL: readonly { name: string; avatar: AvatarId }[] = [
@@ -22,6 +26,8 @@ const BOT_POOL: readonly { name: string; avatar: AvatarId }[] = [
   { name: 'Бот Кай', avatar: 'jade-dragon' },
   { name: 'Бот Луна', avatar: 'arcane-owl' },
 ];
+
+const TARGET_SURVIVOR_COUNT = 6;
 
 function resolveMode(rawMode?: string): HauntedDormMode {
   if (rawMode === 'nightmare' || rawMode === 'hunter' || rawMode === 'coop') {
@@ -38,10 +44,15 @@ export function isHauntedDormState(value: unknown): value is HauntedDormState {
     typeof c.prepEndsAt === 'number' &&
     typeof c.endsAt === 'number' &&
     Boolean(c.dormRooms) &&
-    Boolean(c.monster)
+    Boolean(c.survivors) &&
+    Boolean(c.ghost)
   );
 }
 
+/**
+ * Создаёт начальное состояние матча: 6 выживших (люди + ИИ-боты) спавнятся в центральном холле,
+ * а 9 разноразмерных комнат по всей карте свободны — начинается 30-секундный забег!
+ */
 export function createInitialHauntedDormState(
   players: RoomPlayer[],
   rawMode?: string
@@ -58,28 +69,87 @@ export function createInitialHauntedDormState(
     hunterUid = pick.uid;
   }
 
+  // Все 9 комнат свободны на старте
   const dormRooms: Record<string, DormRoomState> = {};
-  for (const layout of ROOM_LAYOUTS) {
-    dormRooms[String(layout.index)] = {
-      index: layout.index,
+  for (const def of DORM_ROOMS) {
+    dormRooms[String(def.index)] = {
+      index: def.index,
       ownerUid: null,
       ownerName: '',
       ownerAvatar: 'cyber-cat',
       isBot: false,
+      locked: false,
       alive: true,
       bedLevel: 1,
       doorLevel: 1,
       doorHp: DOOR_LEVELS[0].value,
       doorMaxHp: DOOR_LEVELS[0].value,
-      gold: 30,
+      gold: 25,
       energy: 0,
       lastRepairAt: 0,
+      shieldUntil: 0,
+      shieldCooldownUntil: 0,
+      trapCooldownUntil: 0,
+      empUntil: 0,
       survivedSec: 0,
-      slots: {},
+      tiles: {},
     };
   }
 
-  const monsterBase = getMonsterStatForLevel(1, mode);
+  // Формируем список выживших (живые игроки + добиваем ботами до 6 человек)
+  const humanSurvivors = players.filter((p) => p.uid !== hunterUid);
+  const survivors: Record<string, SurvivorActor> = {};
+
+  humanSurvivors.forEach((p, idx) => {
+    const spawn = tileToWorldCenter(
+      PLAYER_SPAWN_TILES[idx % PLAYER_SPAWN_TILES.length]
+    );
+    survivors[p.uid] = {
+      uid: p.uid,
+      name: p.name,
+      avatar: p.avatar,
+      isBot: false,
+      x: spawn.x,
+      y: spawn.y,
+      facing: idx % 2 === 0 ? 'left' : 'right',
+      moving: false,
+      state: 'running',
+      roomIndex: null,
+      targetRoomIndex: null,
+      updatedAt: now,
+    };
+  });
+
+  // Выбираем случайные стартовые цели для ботов (разные комнаты, включая угловые)
+  const roomIndices = DORM_ROOMS.map((r) => r.index).sort(
+    () => Math.random() - 0.5
+  );
+  const botsNeeded = Math.max(0, TARGET_SURVIVOR_COUNT - humanSurvivors.length);
+
+  for (let i = 0; i < botsNeeded; i += 1) {
+    const bot = BOT_POOL[i % BOT_POOL.length];
+    const uid = `bot_${i}`;
+    const spawnIdx = (humanSurvivors.length + i) % PLAYER_SPAWN_TILES.length;
+    const spawn = tileToWorldCenter(PLAYER_SPAWN_TILES[spawnIdx]);
+
+    survivors[uid] = {
+      uid,
+      name: bot.name,
+      avatar: bot.avatar,
+      isBot: true,
+      x: spawn.x,
+      y: spawn.y,
+      facing: i % 2 === 0 ? 'right' : 'left',
+      moving: true,
+      state: 'running',
+      roomIndex: null,
+      targetRoomIndex: roomIndices[i % roomIndices.length],
+      updatedAt: now,
+    };
+  }
+
+  const ghostSpawn = tileToWorldCenter(GHOST_SPAWN_TILE);
+  const ghostBase = getGhostStat(1, mode);
 
   const state: HauntedDormState = {
     phase: 'prep',
@@ -90,29 +160,40 @@ export function createInitialHauntedDormState(
     endsAt,
     winner: null,
     winReason: null,
+    survivors,
     dormRooms,
-    monster: {
-      x: ALTAR_POS.x,
-      y: ALTAR_POS.y,
+    ghost: {
+      x: ghostSpawn.x,
+      y: ghostSpawn.y,
       facing: 'left',
+      moving: false,
       level: 1,
       xp: 0,
-      hp: monsterBase.maxHp,
-      maxHp: monsterBase.maxHp,
-      aiState: 'patrol',
+      hp: ghostBase.maxHp,
+      maxHp: ghostBase.maxHp,
+      aiState: 'waiting',
       targetRoomIndex: null,
+      targetRunnerUid: null,
       rageUntil: 0,
       dashUntil: 0,
       slowUntil: 0,
       slowFactor: 0,
+      stunUntil: 0,
       lastAttackAt: 0,
       lastRageAt: 0,
+      lastEmpAt: 0,
       lastDashAt: 0,
+      lastEmpFxAt: 0,
     },
-    hunterCommand: {
-      targetRoomIndex: null,
+    hunterInput: {
+      x: ghostSpawn.x,
+      y: ghostSpawn.y,
+      facing: 'left',
+      moving: false,
       rageRequestedAt: 0,
+      empRequestedAt: 0,
       dashRequestedAt: 0,
+      updatedAt: now,
     },
   };
 
@@ -120,104 +201,94 @@ export function createInitialHauntedDormState(
 }
 
 /**
- * Выбор комнаты игроком во время 10-секундной подготовки.
+ * Синхронизация позиции бегущего игрока-выжившего (вызывается троттлингом ~110 мс).
  */
-export async function claimDormRoom(
+export async function syncSurvivorMove(
   roomCode: string,
   uid: string,
-  profile: PlayerProfile,
-  targetIndex: number,
-  currentRooms: Record<string, DormRoomState>
+  x: number,
+  y: number,
+  facing: 'left' | 'right',
+  moving: boolean
 ): Promise<void> {
-  const target = currentRooms[String(targetIndex)];
-  if (!target || (target.ownerUid && target.ownerUid !== uid)) return;
-
-  const updates: Record<string, unknown> = {};
-
-  // Освобождаем прошлую комнату, если игрок передумал
-  Object.values(currentRooms).forEach((r) => {
-    if (r.ownerUid === uid && r.index !== targetIndex) {
-      updates[`dormRooms/${r.index}/ownerUid`] = null;
-      updates[`dormRooms/${r.index}/ownerName`] = '';
-    }
+  await update(ref(db, `rooms/${roomCode}/gameState/survivors/${uid}`), {
+    x: Math.round(x),
+    y: Math.round(y),
+    facing,
+    moving,
+    updatedAt: getServerNow(),
   });
-
-  updates[`dormRooms/${targetIndex}/ownerUid`] = uid;
-  updates[`dormRooms/${targetIndex}/ownerName`] = profile.name;
-  updates[`dormRooms/${targetIndex}/ownerAvatar`] = profile.avatar;
-  updates[`dormRooms/${targetIndex}/isBot`] = false;
-
-  await update(ref(db, `rooms/${roomCode}/gameState`), updates);
 }
 
 /**
- * Завершение фазы подготовки хостом: рассаживаем невыбравших игроков и заполняем пустые комнаты ИИ-ботами.
+ * Атомарная транзакция: игрок добежал до кровати и нажал «Лечь спать».
+ * Гарантирует, что два игрока не займут одну и ту же кровать одновременно!
  */
-export async function finalizePrepAndStartNight(
+export async function claimBedAndSleep(
   roomCode: string,
-  state: HauntedDormState,
-  players: RoomPlayer[]
-): Promise<void> {
-  const updates: Record<string, unknown> = {
-    phase: 'playing',
-  };
+  uid: string,
+  profile: PlayerProfile,
+  roomIndex: number
+): Promise<boolean> {
+  const roomRef = ref(db, `rooms/${roomCode}/gameState/dormRooms/${roomIndex}`);
 
-  const takenIndices = new Set<number>();
-  const assignedUids = new Set<string>();
-
-  Object.values(state.dormRooms).forEach((r) => {
-    if (r.ownerUid) {
-      takenIndices.add(r.index);
-      assignedUids.add(r.ownerUid);
+  const result = await runTransaction(roomRef, (current: DormRoomState | null) => {
+    if (!current) return current;
+    if (current.ownerUid && current.ownerUid !== uid) {
+      return; // Отмена транзакции — комната уже занята
     }
+    return {
+      ...current,
+      ownerUid: uid,
+      ownerName: profile.name,
+      ownerAvatar: profile.avatar,
+      isBot: false,
+      locked: true,
+      alive: true,
+    };
   });
 
-  const freeIndices = ROOM_LAYOUTS.map((l) => l.index).filter(
-    (idx) => !takenIndices.has(idx)
-  );
+  if (!result.committed) {
+    return false;
+  }
 
-  // Рассаживаем живых игроков-выживших, кто не успел тапнуть по комнате
-  const unassignedSurvivors = players.filter(
-    (p) => p.uid !== state.hunterUid && !assignedUids.has(p.uid)
-  );
+  const def = DORM_ROOMS[roomIndex];
+  const bedPos = tileToWorldCenter(def.bedTile);
 
-  unassignedSurvivors.forEach((p) => {
-    const slot = freeIndices.shift();
-    if (slot === undefined) return;
-    updates[`dormRooms/${slot}/ownerUid`] = p.uid;
-    updates[`dormRooms/${slot}/ownerName`] = p.name;
-    updates[`dormRooms/${slot}/ownerAvatar`] = p.avatar;
-    updates[`dormRooms/${slot}/isBot`] = false;
+  await update(ref(db, `rooms/${roomCode}/gameState/survivors/${uid}`), {
+    state: 'sleeping',
+    roomIndex,
+    moving: false,
+    x: Math.round(bedPos.x),
+    y: Math.round(bedPos.y),
+    updatedAt: getServerNow(),
   });
 
-  // Заполняем оставшиеся пустые комнаты умными ИИ-соседями
-  freeIndices.forEach((slotIdx, idx) => {
-    const bot = BOT_POOL[idx % BOT_POOL.length];
-    updates[`dormRooms/${slotIdx}/ownerUid`] = `bot-${slotIdx}`;
-    updates[`dormRooms/${slotIdx}/ownerName`] = bot.name;
-    updates[`dormRooms/${slotIdx}/ownerAvatar`] = bot.avatar;
-    updates[`dormRooms/${slotIdx}/isBot`] = true;
-  });
-
-  await update(ref(db, `rooms/${roomCode}/gameState`), updates);
+  return true;
 }
 
-export async function updateMyDormRoom(
+export async function updateDormRoomFields(
   roomCode: string,
   roomIndex: number,
   fields: Record<string, unknown>
 ): Promise<void> {
-  await update(ref(db, `rooms/${roomCode}/gameState/dormRooms/${roomIndex}`), fields);
+  await update(
+    ref(db, `rooms/${roomCode}/gameState/dormRooms/${roomIndex}`),
+    fields
+  );
 }
 
-export async function sendHunterCommand(
+export async function pushHunterInput(
   roomCode: string,
-  patch: Partial<HunterCommand>
+  patch: Partial<HunterInputState>
 ): Promise<void> {
-  await update(ref(db, `rooms/${roomCode}/gameState/hunterCommand`), patch);
+  await update(ref(db, `rooms/${roomCode}/gameState/hunterInput`), {
+    ...patch,
+    updatedAt: getServerNow(),
+  });
 }
 
-export async function pushHostGameTick(
+export async function pushHostTick(
   roomCode: string,
   updates: Record<string, unknown>
 ): Promise<void> {

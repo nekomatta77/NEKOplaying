@@ -2,27 +2,59 @@ import type { AvatarId } from '../../types/platform';
 
 export type HauntedDormMode = 'coop' | 'nightmare' | 'hunter';
 export type HauntedDormPhase = 'prep' | 'playing' | 'finished';
-export type BuildingType = 'turret' | 'generator' | 'repair' | 'cryo';
 
-export interface Vec2 {
+export type BuildingType =
+  | 'turret'
+  | 'console'
+  | 'mine'
+  | 'repair'
+  | 'atm'
+  | 'thorns'
+  | 'fridge'
+  | 'shield'
+  | 'trap'
+  | 'amplifier';
+
+export type BuildingCategory = 'basic' | 'special';
+
+export interface TilePos {
+  col: number;
+  row: number;
+}
+
+export interface WorldPos {
   x: number;
   y: number;
 }
 
-export interface RoomLayoutDef {
+export type DoorSide = 'north' | 'south' | 'east' | 'west';
+
+export interface DormRoomDef {
   index: number;
-  side: 'left' | 'right';
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  bedPos: Vec2;
-  doorPos: Vec2;
-  attackPos: Vec2;
-  slots: readonly [Vec2, Vec2, Vec2, Vec2];
+  name: string;
+  sizeTag: 'S' | 'M' | 'L' | 'XL';
+  /** Внешний прямоугольник комнаты (включая стены 1 тайл) */
+  wallX: number;
+  wallY: number;
+  wallW: number;
+  wallH: number;
+  /** Внутренний пол комнаты */
+  innerX: number;
+  innerY: number;
+  innerW: number;
+  innerH: number;
+  doorTile: TilePos;
+  doorSide: DoorSide;
+  /** Клетка коридора прямо перед дверью */
+  outsideTile: TilePos;
+  /** Клетка внутри комнаты прямо за дверью */
+  insideTile: TilePos;
+  bedTile: TilePos;
+  /** Все доступные для застройки клетки пола (внутри комнаты, кроме кровати) */
+  buildableTiles: readonly TilePos[];
 }
 
-export interface SlotBuilding {
+export interface PlacedBuilding {
   type: BuildingType;
   level: number;
 }
@@ -33,6 +65,7 @@ export interface DormRoomState {
   ownerName: string;
   ownerAvatar: AvatarId;
   isBot: boolean;
+  locked: boolean;
   alive: boolean;
   bedLevel: number;
   doorLevel: number;
@@ -41,40 +74,72 @@ export interface DormRoomState {
   gold: number;
   energy: number;
   lastRepairAt: number;
+  shieldUntil: number;
+  shieldCooldownUntil: number;
+  trapCooldownUntil: number;
+  empUntil: number;
   survivedSec: number;
-  slots?: Record<string, SlotBuilding | null>;
+  /** Ключ: "col_row" -> PlacedBuilding */
+  tiles?: Record<string, PlacedBuilding | null>;
 }
 
-export type MonsterAiState =
-  | 'patrol'
-  | 'chasing'
-  | 'attacking'
-  | 'retreating'
-  | 'healing';
-
-export interface MonsterState {
+export interface SurvivorActor {
+  uid: string;
+  name: string;
+  avatar: AvatarId;
+  isBot: boolean;
   x: number;
   y: number;
   facing: 'left' | 'right';
+  moving: boolean;
+  state: 'running' | 'sleeping' | 'dead';
+  roomIndex: number | null;
+  targetRoomIndex: number | null;
+  updatedAt: number;
+}
+
+export type GhostAiState =
+  | 'waiting'
+  | 'patrol'
+  | 'hunting_runner'
+  | 'chasing_door'
+  | 'attacking_door'
+  | 'retreating'
+  | 'healing';
+
+export interface GhostState {
+  x: number;
+  y: number;
+  facing: 'left' | 'right';
+  moving: boolean;
   level: number;
   xp: number;
   hp: number;
   maxHp: number;
-  aiState: MonsterAiState;
+  aiState: GhostAiState;
   targetRoomIndex: number | null;
+  targetRunnerUid: string | null;
   rageUntil: number;
   dashUntil: number;
   slowUntil: number;
   slowFactor: number;
+  stunUntil: number;
   lastAttackAt: number;
   lastRageAt: number;
+  lastEmpAt: number;
   lastDashAt: number;
+  lastEmpFxAt: number;
 }
 
-export interface HunterCommand {
-  targetRoomIndex: number | null;
+export interface HunterInputState {
+  x: number;
+  y: number;
+  facing: 'left' | 'right';
+  moving: boolean;
   rageRequestedAt: number;
+  empRequestedAt: number;
   dashRequestedAt: number;
+  updatedAt: number;
 }
 
 export interface HauntedDormState {
@@ -86,219 +151,30 @@ export interface HauntedDormState {
   endsAt: number;
   winner: 'survivors' | 'hunter' | null;
   winReason: 'dawn' | 'monster_slain' | 'all_eliminated' | null;
+  survivors: Record<string, SurvivorActor>;
   dormRooms: Record<string, DormRoomState>;
-  monster: MonsterState;
-  hunterCommand?: HunterCommand;
+  ghost: GhostState;
+  hunterInput?: HunterInputState;
 }
 
-// Логические размеры вертикальной карты (идеально вписывается в экран телефона)
-export const MAP_WIDTH = 420;
-export const MAP_HEIGHT = 620;
-export const ALTAR_POS: Vec2 = { x: 210, y: 46 };
+export const TILE_SIZE = 44;
+export const GRID_COLS = 30;
+export const GRID_ROWS = 34;
+export const WORLD_WIDTH = GRID_COLS * TILE_SIZE;
+export const WORLD_HEIGHT = GRID_ROWS * TILE_SIZE;
 
-export const PREP_DURATION_MS = 10_000;
-export const NIGHT_DURATION_SEC = 180;
+export const PREP_DURATION_MS = 30_000;
+export const NIGHT_DURATION_SEC = 210;
 export const REPAIR_COOLDOWN_MS = 12_000;
-export const HUNTER_RAGE_COOLDOWN_MS = 18_000;
-export const HUNTER_RAGE_DURATION_MS = 6_000;
-export const HUNTER_DASH_COOLDOWN_MS = 12_000;
-export const HUNTER_DASH_DURATION_MS = 4_000;
 
-function makeRoomLayout(
-  index: number,
-  side: 'left' | 'right',
-  y: number
-): RoomLayoutDef {
-  const w = 142;
-  const h = 156;
-  const x = side === 'left' ? 16 : 262;
+export const GHOST_RAGE_COOLDOWN_MS = 18_000;
+export const GHOST_RAGE_DURATION_MS = 6_000;
+export const GHOST_EMP_COOLDOWN_MS = 22_000;
+export const GHOST_EMP_DURATION_MS = 4_500;
+export const GHOST_EMP_RADIUS = 220;
+export const GHOST_DASH_COOLDOWN_MS = 12_000;
+export const GHOST_DASH_DURATION_MS = 3_500;
 
-  if (side === 'left') {
-    return {
-      index,
-      side,
-      x,
-      y,
-      w,
-      h,
-      bedPos: { x: x + 42, y: y + 40 },
-      doorPos: { x: x + w, y: y + 78 },
-      attackPos: { x: x + w + 24, y: y + 78 },
-      slots: [
-        { x: x + 102, y: y + 36 },
-        { x: x + 42, y: y + 86 },
-        { x: x + 42, y: y + 126 },
-        { x: x + 102, y: y + 126 },
-      ],
-    };
-  }
-
-  return {
-    index,
-    side,
-    x,
-    y,
-    w,
-    h,
-    bedPos: { x: x + 100, y: y + 40 },
-    doorPos: { x, y: y + 78 },
-    attackPos: { x: x - 24, y: y + 78 },
-    slots: [
-      { x: x + 40, y: y + 36 },
-      { x: x + 100, y: y + 86 },
-      { x: x + 100, y: y + 126 },
-      { x: x + 40, y: y + 126 },
-    ],
-  };
-}
-
-export const ROOM_LAYOUTS: readonly RoomLayoutDef[] = [
-  makeRoomLayout(0, 'left', 82),
-  makeRoomLayout(1, 'right', 82),
-  makeRoomLayout(2, 'left', 252),
-  makeRoomLayout(3, 'right', 252),
-  makeRoomLayout(4, 'left', 422),
-  makeRoomLayout(5, 'right', 422),
-];
-
-export interface UpgradeStat {
-  level: number;
-  name: string;
-  goldCost: number;
-  energyCost: number;
-  value: number;
-}
-
-export const BED_LEVELS: readonly UpgradeStat[] = [
-  { level: 1, name: 'Раскладушка', goldCost: 0, energyCost: 0, value: 2 },
-  { level: 2, name: 'Уютная кровать', goldCost: 25, energyCost: 0, value: 4 },
-  { level: 3, name: 'Мягкая софа', goldCost: 55, energyCost: 0, value: 8 },
-  { level: 4, name: 'Королевское ложе', goldCost: 120, energyCost: 0, value: 16 },
-  { level: 5, name: 'Золотая перина', goldCost: 240, energyCost: 14, value: 32 },
-  { level: 6, name: 'Кибер-капсула', goldCost: 460, energyCost: 36, value: 64 },
-];
-
-export const DOOR_LEVELS: readonly UpgradeStat[] = [
-  { level: 1, name: 'Дерево', goldCost: 0, energyCost: 0, value: 130 },
-  { level: 2, name: 'Дуб с ковкой', goldCost: 20, energyCost: 0, value: 280 },
-  { level: 3, name: 'Железная', goldCost: 50, energyCost: 0, value: 560 },
-  { level: 4, name: 'Стальной щит', goldCost: 110, energyCost: 8, value: 1050 },
-  { level: 5, name: 'Титан', goldCost: 220, energyCost: 24, value: 1950 },
-  { level: 6, name: 'Энергобарьер', goldCost: 420, energyCost: 50, value: 3500 },
-];
-
-export interface TurretStat extends UpgradeStat {
-  fireIntervalMs: number;
-  range: number;
-}
-
-export const TURRET_LEVELS: readonly TurretStat[] = [
-  { level: 1, name: 'Пушка', goldCost: 15, energyCost: 0, value: 10, fireIntervalMs: 1050, range: 165 },
-  { level: 2, name: 'Двойной бластер', goldCost: 35, energyCost: 0, value: 20, fireIntervalMs: 950, range: 178 },
-  { level: 3, name: 'Тяжёлая пушка', goldCost: 75, energyCost: 0, value: 38, fireIntervalMs: 880, range: 192 },
-  { level: 4, name: 'Плазма-турель', goldCost: 145, energyCost: 12, value: 68, fireIntervalMs: 800, range: 206 },
-  { level: 5, name: 'Лазерная пушка', goldCost: 280, energyCost: 28, value: 120, fireIntervalMs: 720, range: 222 },
-  { level: 6, name: 'Мега-рельсотрон', goldCost: 500, energyCost: 60, value: 210, fireIntervalMs: 650, range: 242 },
-];
-
-export const GENERATOR_LEVELS: readonly UpgradeStat[] = [
-  { level: 1, name: 'Мини-динамо', goldCost: 28, energyCost: 0, value: 1 },
-  { level: 2, name: 'Катушка Теслы', goldCost: 70, energyCost: 0, value: 2.5 },
-  { level: 3, name: 'Энергоядро', goldCost: 160, energyCost: 0, value: 5 },
-  { level: 4, name: 'Квантовый реактор', goldCost: 320, energyCost: 0, value: 10 },
-];
-
-export const REPAIR_LEVELS: readonly UpgradeStat[] = [
-  { level: 1, name: 'Рем-дрон', goldCost: 36, energyCost: 0, value: 14 },
-  { level: 2, name: 'Инженер-бот', goldCost: 95, energyCost: 10, value: 32 },
-  { level: 3, name: 'Нано-щит', goldCost: 210, energyCost: 24, value: 68 },
-];
-
-export interface CryoStat extends UpgradeStat {
-  slowFactor: number;
-  range: number;
-}
-
-export const CRYO_LEVELS: readonly CryoStat[] = [
-  { level: 1, name: 'Крио-кристалл', goldCost: 42, energyCost: 6, value: 7, slowFactor: 0.28, range: 175 },
-  { level: 2, name: 'Ледяная башня', goldCost: 105, energyCost: 16, value: 15, slowFactor: 0.4, range: 192 },
-  { level: 3, name: 'Абсолютный ноль', goldCost: 220, energyCost: 34, value: 28, slowFactor: 0.52, range: 212 },
-];
-
-export interface MonsterLevelStat {
-  level: number;
-  maxHp: number;
-  damage: number;
-  xpToNext: number;
-}
-
-export const MONSTER_LEVELS: readonly MonsterLevelStat[] = [
-  { level: 1, maxHp: 380, damage: 15, xpToNext: 75 },
-  { level: 2, maxHp: 640, damage: 25, xpToNext: 130 },
-  { level: 3, maxHp: 1020, damage: 40, xpToNext: 200 },
-  { level: 4, maxHp: 1540, damage: 62, xpToNext: 290 },
-  { level: 5, maxHp: 2250, damage: 92, xpToNext: 400 },
-  { level: 6, maxHp: 3200, damage: 134, xpToNext: 540 },
-  { level: 7, maxHp: 4400, damage: 190, xpToNext: 720 },
-  { level: 8, maxHp: 6000, damage: 265, xpToNext: 999999 },
-];
-
-export function getBuildingLevels(type: BuildingType): readonly UpgradeStat[] {
-  switch (type) {
-    case 'turret':
-      return TURRET_LEVELS;
-    case 'generator':
-      return GENERATOR_LEVELS;
-    case 'repair':
-      return REPAIR_LEVELS;
-    case 'cryo':
-      return CRYO_LEVELS;
-  }
-}
-
-export function getBuildingTitle(type: BuildingType): string {
-  switch (type) {
-    case 'turret':
-      return 'Турель';
-    case 'generator':
-      return 'Генератор';
-    case 'repair':
-      return 'Рем-дрон';
-    case 'cryo':
-      return 'Крио';
-  }
-}
-
-export function getMonsterStatForLevel(
-  level: number,
-  mode: HauntedDormMode
-): MonsterLevelStat {
-  const clamped = Math.max(1, Math.min(MONSTER_LEVELS.length, level));
-  const base = MONSTER_LEVELS[clamped - 1];
-  if (mode === 'nightmare') {
-    return {
-      level: base.level,
-      maxHp: Math.round(base.maxHp * 1.32),
-      damage: Math.round(base.damage * 1.24),
-      xpToNext: Math.round(base.xpToNext * 0.85),
-    };
-  }
-  return base;
-}
-
-export function getRoomGoldPerSec(room: DormRoomState): number {
-  const idx = Math.max(0, Math.min(BED_LEVELS.length - 1, room.bedLevel - 1));
-  return BED_LEVELS[idx].value;
-}
-
-export function getRoomEnergyPerSec(room: DormRoomState): number {
-  let total = 0;
-  const slots = room.slots ?? {};
-  Object.values(slots).forEach((b) => {
-    if (b && b.type === 'generator') {
-      const idx = Math.max(0, Math.min(GENERATOR_LEVELS.length - 1, b.level - 1));
-      total += GENERATOR_LEVELS[idx].value;
-    }
-  });
-  return total;
+export function tileKey(col: number, row: number): string {
+  return `${col}_${row}`;
 }
