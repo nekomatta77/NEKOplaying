@@ -82,7 +82,6 @@ function createRoomDef(cfg: {
 }
 
 export const DORM_ROOMS: readonly DormRoomDef[] = [
-  // 0: Северо-западный угол — VIP 4×4 (15 слотов)
   createRoomDef({
     index: 0,
     name: 'VIP-Люкс СЗ',
@@ -95,7 +94,6 @@ export const DORM_ROOMS: readonly DormRoomDef[] = [
     doorSide: 'south',
     bedTile: { col: 2, row: 3 },
   }),
-  // 1: Северо-восточный угол — Средняя 4×3 (11 слотов)
   createRoomDef({
     index: 1,
     name: 'Комната СВ',
@@ -108,7 +106,6 @@ export const DORM_ROOMS: readonly DormRoomDef[] = [
     doorSide: 'south',
     bedTile: { col: 26, row: 4 },
   }),
-  // 2: Западное крыло — Маленькая 3×3 (8 слотов)
   createRoomDef({
     index: 2,
     name: 'Ближняя З',
@@ -121,7 +118,6 @@ export const DORM_ROOMS: readonly DormRoomDef[] = [
     doorSide: 'east',
     bedTile: { col: 4, row: 12 },
   }),
-  // 3: Восточное крыло — Средняя 4×3 (11 слотов)
   createRoomDef({
     index: 3,
     name: 'Восточная',
@@ -134,7 +130,6 @@ export const DORM_ROOMS: readonly DormRoomDef[] = [
     doorSide: 'west',
     bedTile: { col: 26, row: 12 },
   }),
-  // 4: Нижний запад — Маленькая 3×3 (8 слотов)
   createRoomDef({
     index: 4,
     name: 'Тихая З',
@@ -147,7 +142,6 @@ export const DORM_ROOMS: readonly DormRoomDef[] = [
     doorSide: 'north',
     bedTile: { col: 3, row: 22 },
   }),
-  // 5: Нижний восток — Каморка 3×2 (5 слотов)
   createRoomDef({
     index: 5,
     name: 'Каморка В',
@@ -160,7 +154,6 @@ export const DORM_ROOMS: readonly DormRoomDef[] = [
     doorSide: 'north',
     bedTile: { col: 26, row: 21 },
   }),
-  // 6: Юго-западный угол — Средняя 3×4 (11 слотов)
   createRoomDef({
     index: 6,
     name: 'Угловая ЮЗ',
@@ -173,7 +166,6 @@ export const DORM_ROOMS: readonly DormRoomDef[] = [
     doorSide: 'north',
     bedTile: { col: 3, row: 31 },
   }),
-  // 7: Южный центр — Средняя 4×3 (11 слотов)
   createRoomDef({
     index: 7,
     name: 'Южная',
@@ -186,7 +178,6 @@ export const DORM_ROOMS: readonly DormRoomDef[] = [
     doorSide: 'north',
     bedTile: { col: 16, row: 30 },
   }),
-  // 8: Юго-восточный угол — ОГРОМНАЯ 5×4 (19 слотов)
   createRoomDef({
     index: 8,
     name: 'Пентхаус ЮВ',
@@ -289,12 +280,6 @@ export function worldToTile(x: number, y: number): TilePos {
   };
 }
 
-/**
- * Проверка проходимости тайла с учётом:
- * - запертых дверей (непроходимы),
- * - пробитых дверей (`doorBroken = true` -> Охотник заходит внутрь!),
- * - твёрдых построек внутри пробитой комнаты (Охотник должен обойти или сломать их!).
- */
 export function isTileWalkable(
   col: number,
   row: number,
@@ -321,7 +306,6 @@ export function isTileWalkable(
     if (!rm) return false;
     if (!rm.locked) return true;
     if (!rm.alive) return true;
-    // Пробитая дверь пропускает Охотника внутрь комнаты
     if (rm.doorBroken && isGhost) return true;
     return false;
   }
@@ -334,7 +318,6 @@ export function isTileWalkable(
     if (!rm.alive) return true;
     if (!rm.doorBroken || !isGhost) return false;
 
-    // Внутри пробитой комнаты постройки и сама живая кровать блокируют движение Охотника
     if (ignoreBuildingsInRoomIndex !== roomIdx) {
       const def = DORM_ROOMS[roomIdx];
       if (col === def.bedTile.col && row === def.bedTile.row) {
@@ -390,9 +373,6 @@ export function moveWithCollision(
   return { x: nx, y: ny };
 }
 
-/**
- * BFS-поиск пути с возвратом полной цепочки тайлов до цели.
- */
 function bfsPathTiles(
   start: TilePos,
   goal: TilePos,
@@ -490,17 +470,14 @@ export function findNextWaypoint(
 }
 
 export interface BreachStepPlan {
-  /** Следующая точка для движения */
   waypoint: WorldPos;
-  /** Препятствие, которое Охотник должен сломать, чтобы пройти дальше (null если путь чист до кровати) */
-  blockingBuildingTile: TilePos | null;
+  /** Конкретная постройка, которую Охотник сейчас ломает (null -> цель это сама кровать) */
+  targetBuildingTile: TilePos | null;
 }
 
 /**
- * Умная навигация Охотника при прорыве комнаты с выбитой дверью:
- * 1) Если к кровати можно пройти в обход построек — ведёт в обход.
- * 2) Если игрок застроил проход турелями/баррикадами — находит кратчайший путь и указывает,
- *    какую именно постройку Охотнику нужно сломать первой!
+ * При прорыве комнаты с выбитой дверью Охотник ВСЕГДА сначала зачищает постройки внутри комнаты
+ * (приоритет: ближайшая Баррикада / Турель, затем остальные постройки), и только потом ломает кровать!
  */
 export function planGhostBreachStep(
   fromPos: WorldPos,
@@ -509,26 +486,70 @@ export function planGhostBreachStep(
   dormRooms: Record<string, DormRoomState>
 ): BreachStepPlan | null {
   const start = worldToTile(fromPos.x, fromPos.y);
+  const tiles = roomState.tiles ?? {};
 
-  // Сначала пробуем пройти к кровати без ломания построек
-  const clearPath = bfsPathTiles(
-    start,
-    roomDef.bedTile,
-    dormRooms,
-    true,
-    true,
-    -1
-  );
+  // Ищем все живые постройки внутри комнаты
+  const livingBuildings: { tile: TilePos; score: number }[] = [];
+  Object.entries(tiles).forEach(([tk, b]) => {
+    if (!b || b.hp <= 0) return;
+    const [cs, rs] = tk.split('_');
+    const tile = { col: Number(cs), row: Number(rs) };
+    const pos = tileToWorldCenter(tile);
+    const dist = Math.hypot(pos.x - fromPos.x, pos.y - fromPos.y);
+    // Баррикады и турели имеют приоритет, чтобы Охотник не игнорировал оборону
+    const priorityBonus =
+      b.type === 'barricade' ? -90 : b.type === 'turret' ? -55 : 0;
+    livingBuildings.push({ tile, score: dist + priorityBonus });
+  });
 
-  if (clearPath && clearPath.length > 0) {
-    return {
-      waypoint: tileToWorldCenter(clearPath[0]),
-      blockingBuildingTile: null,
-    };
+  if (livingBuildings.length > 0) {
+    livingBuildings.sort((a, b) => a.score - b.score);
+    const chosenTile = livingBuildings[0].tile;
+
+    // Прокладываем путь к выбранной постройке (если на пути другая постройка — ломаем сначала её)
+    const directPath = bfsPathTiles(
+      start,
+      chosenTile,
+      dormRooms,
+      true,
+      true,
+      -1
+    );
+
+    if (directPath && directPath.length > 0) {
+      return {
+        waypoint: tileToWorldCenter(directPath[0]),
+        targetBuildingTile: chosenTile,
+      };
+    }
+
+    const throughPath = bfsPathTiles(
+      start,
+      chosenTile,
+      dormRooms,
+      true,
+      true,
+      roomDef.index
+    );
+
+    if (throughPath && throughPath.length > 0) {
+      let firstObstacle = chosenTile;
+      for (const step of throughPath) {
+        const b = tiles[tileKey(step.col, step.row)];
+        if (b && b.hp > 0) {
+          firstObstacle = step;
+          break;
+        }
+      }
+      return {
+        waypoint: tileToWorldCenter(throughPath[0]),
+        targetBuildingTile: firstObstacle,
+      };
+    }
   }
 
-  // Проход полностью перекрыт застройкой: строим кратчайший путь сквозь постройки этой комнаты
-  const smashPath = bfsPathTiles(
+  // Построек в комнате больше нет — идём добивать кровать!
+  const bedPath = bfsPathTiles(
     start,
     roomDef.bedTile,
     dormRooms,
@@ -537,20 +558,10 @@ export function planGhostBreachStep(
     roomDef.index
   );
 
-  if (!smashPath || smashPath.length === 0) return null;
-
-  const tiles = roomState.tiles ?? {};
-  let firstBlocker: TilePos | null = null;
-  for (const step of smashPath) {
-    const b = tiles[tileKey(step.col, step.row)];
-    if (b && b.hp > 0) {
-      firstBlocker = step;
-      break;
-    }
-  }
+  if (!bedPath || bedPath.length === 0) return null;
 
   return {
-    waypoint: tileToWorldCenter(smashPath[0]),
-    blockingBuildingTile: firstBlocker,
+    waypoint: tileToWorldCenter(bedPath[0]),
+    targetBuildingTile: null,
   };
 }

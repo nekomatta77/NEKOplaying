@@ -1,4 +1,5 @@
 import { getAvatarMeta } from '../../components/Avatars';
+import { getDormAsset } from './assets';
 import {
   DORM_ROOMS,
   GHOST_SPAWN_TILE,
@@ -86,6 +87,132 @@ export type DormSelection =
 
 const INK = '#121623';
 
+// Позиции настенных факелов на стенах над основными коридорами
+const CORRIDOR_TORCHES: readonly { col: number; row: number }[] = [
+  { col: 11, row: 7 },
+  { col: 18, row: 7 },
+  { col: 11, row: 16 },
+  { col: 18, row: 16 },
+  { col: 11, row: 24 },
+  { col: 18, row: 24 },
+  { col: 12, row: 4 },
+  { col: 17, row: 4 },
+];
+
+// Кэш процедурных текстур тайлов (запекается 1 раз в памяти для стабильных 60 FPS на iOS/Android)
+interface BakedTileCache {
+  corridorA: HTMLCanvasElement;
+  corridorB: HTMLCanvasElement;
+  roomWood: HTMLCanvasElement;
+  roomBroken: HTMLCanvasElement;
+  wallTop: HTMLCanvasElement;
+  wallFront: HTMLCanvasElement;
+}
+
+let tileCache: BakedTileCache | null = null;
+
+function makeOffscreenTile(
+  draw: (ctx: CanvasRenderingContext2D, s: number) => void
+): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = TILE_SIZE;
+  c.height = TILE_SIZE;
+  const ctx = c.getContext('2d');
+  if (ctx) draw(ctx, TILE_SIZE);
+  return c;
+}
+
+function getBakedTiles(): BakedTileCache | null {
+  if (typeof document === 'undefined') return null;
+  if (tileCache) return tileCache;
+
+  const drawStone = (
+    ctx: CanvasRenderingContext2D,
+    s: number,
+    base: string,
+    shade: string
+  ) => {
+    ctx.fillStyle = base;
+    ctx.fillRect(0, 0, s, s);
+    // Каменный скос плитки
+    ctx.fillStyle = 'rgba(255,255,255,0.04)';
+    ctx.fillRect(1, 1, s - 2, 2);
+    ctx.fillRect(1, 1, 2, s - 2);
+    ctx.fillStyle = shade;
+    ctx.fillRect(1, s - 3, s - 2, 2);
+    ctx.fillRect(s - 3, 1, 2, s - 2);
+    // Мелкие трещинки/крапинки камня
+    ctx.fillStyle = 'rgba(255,255,255,0.035)';
+    ctx.fillRect(8, 12, 4, 2);
+    ctx.fillRect(28, 30, 5, 2);
+    ctx.fillStyle = 'rgba(0,0,0,0.14)';
+    ctx.fillRect(22, 10, 3, 3);
+    ctx.fillRect(10, 32, 4, 2);
+  };
+
+  const drawWood = (
+    ctx: CanvasRenderingContext2D,
+    s: number,
+    c1: string,
+    c2: string,
+    grain: string
+  ) => {
+    const plankH = s / 3;
+    for (let i = 0; i < 3; i += 1) {
+      const y = i * plankH;
+      ctx.fillStyle = i % 2 === 0 ? c1 : c2;
+      ctx.fillRect(0, y, s, plankH);
+      // Тонкий шов между досками
+      ctx.fillStyle = 'rgba(0,0,0,0.22)';
+      ctx.fillRect(0, y + plankH - 1, s, 1);
+      // Волокна и стык доски
+      ctx.fillStyle = grain;
+      ctx.fillRect(4 + i * 7, y + 4, 14, 1.5);
+      ctx.fillRect(24 - i * 4, y + 9, 12, 1.2);
+      const seamX = (i * 17 + 11) % (s - 6);
+      ctx.fillStyle = 'rgba(0,0,0,0.2)';
+      ctx.fillRect(seamX, y, 1.5, plankH);
+    }
+  };
+
+  tileCache = {
+    corridorA: makeOffscreenTile((ctx, s) =>
+      drawStone(ctx, s, '#252E47', 'rgba(0,0,0,0.2)')
+    ),
+    corridorB: makeOffscreenTile((ctx, s) =>
+      drawStone(ctx, s, '#1F273D', 'rgba(0,0,0,0.24)')
+    ),
+    roomWood: makeOffscreenTile((ctx, s) =>
+      drawWood(ctx, s, '#5D4438', '#523B31', 'rgba(255,225,195,0.08)')
+    ),
+    roomBroken: makeOffscreenTile((ctx, s) =>
+      drawWood(ctx, s, '#28202F', '#211A28', 'rgba(255,255,255,0.03)')
+    ),
+    wallTop: makeOffscreenTile((ctx, s) => {
+      ctx.fillStyle = '#151B2C';
+      ctx.fillRect(0, 0, s, s);
+      ctx.fillStyle = 'rgba(255,255,255,0.025)';
+      ctx.fillRect(2, 2, s - 4, 2);
+    }),
+    wallFront: makeOffscreenTile((ctx, s) => {
+      ctx.fillStyle = '#151B2C';
+      ctx.fillRect(0, 0, s, s - 16);
+      // Кирпичная передняя грань стены
+      ctx.fillStyle = '#2B3656';
+      ctx.fillRect(0, s - 16, s, 16);
+      ctx.fillStyle = '#3B4B75';
+      ctx.fillRect(0, s - 17, s, 3);
+      ctx.fillStyle = 'rgba(0,0,0,0.28)';
+      ctx.fillRect(0, s - 8, s, 1.5);
+      ctx.fillRect(14, s - 14, 1.5, 6);
+      ctx.fillRect(32, s - 7, 1.5, 6);
+      ctx.fillRect(0, s - 2, s, 2);
+    }),
+  };
+
+  return tileCache;
+}
+
 function roundedRectPath(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -168,7 +295,11 @@ function drawMapBase(
   maxRow: number,
   timeSec: number
 ): void {
-  ctx.fillStyle = '#0D101B';
+  const customCorridor = getDormAsset('floor_corridor');
+  const customWall = getDormAsset('wall');
+  const baked = getBakedTiles();
+
+  ctx.fillStyle = '#0C0F1A';
   ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
 
   for (let r = minRow; r <= maxRow; r += 1) {
@@ -178,33 +309,46 @@ function drawMapBase(
       const wy = r * TILE_SIZE;
 
       if (t === TILE_WALL) {
-        const hasFloorBelow =
-          r + 1 < GRID_ROWS && MAP_GRID[(r + 1) * GRID_COLS + c] !== TILE_WALL;
-        ctx.fillStyle = '#181E31';
-        ctx.fillRect(wx, wy, TILE_SIZE, TILE_SIZE);
-        if (hasFloorBelow) {
-          ctx.fillStyle = '#26304D';
-          ctx.fillRect(wx, wy + TILE_SIZE - 14, TILE_SIZE, 14);
-          ctx.fillStyle = '#334166';
-          ctx.fillRect(wx, wy + TILE_SIZE - 16, TILE_SIZE, 3);
+        if (customWall) {
+          ctx.drawImage(customWall, wx, wy, TILE_SIZE, TILE_SIZE);
+        } else {
+          const hasFloorBelow =
+            r + 1 < GRID_ROWS &&
+            MAP_GRID[(r + 1) * GRID_COLS + c] !== TILE_WALL;
+          if (baked) {
+            ctx.drawImage(
+              hasFloorBelow ? baked.wallFront : baked.wallTop,
+              wx,
+              wy
+            );
+          } else {
+            ctx.fillStyle = '#181E31';
+            ctx.fillRect(wx, wy, TILE_SIZE, TILE_SIZE);
+          }
         }
         continue;
       }
 
       if (t === TILE_CORRIDOR) {
-        const checker = ((c + r) & 1) === 0;
-        ctx.fillStyle = checker ? '#232B42' : '#1E253A';
-        ctx.fillRect(wx, wy, TILE_SIZE, TILE_SIZE);
-        ctx.strokeStyle = 'rgba(255,255,255,0.03)';
-        ctx.lineWidth = 1;
-        ctx.strokeRect(wx + 0.5, wy + 0.5, TILE_SIZE - 1, TILE_SIZE - 1);
+        if (customCorridor) {
+          ctx.drawImage(customCorridor, wx, wy, TILE_SIZE, TILE_SIZE);
+        } else if (baked) {
+          const checker = ((c + r) & 1) === 0;
+          ctx.drawImage(checker ? baked.corridorA : baked.corridorB, wx, wy);
+        } else {
+          ctx.fillStyle = ((c + r) & 1) === 0 ? '#232B42' : '#1E253A';
+          ctx.fillRect(wx, wy, TILE_SIZE, TILE_SIZE);
+        }
         continue;
       }
 
       if (t === TILE_GHOST_ZONE) {
         const checker = ((c + r) & 1) === 0;
-        ctx.fillStyle = checker ? '#341526' : '#2B1120';
+        ctx.fillStyle = checker ? '#361426' : '#2C1020';
         ctx.fillRect(wx, wy, TILE_SIZE, TILE_SIZE);
+        ctx.strokeStyle = 'rgba(244,63,94,0.08)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(wx + 0.5, wy + 0.5, TILE_SIZE - 1, TILE_SIZE - 1);
         continue;
       }
 
@@ -215,22 +359,74 @@ function drawMapBase(
     }
   }
 
+  // Ковровая дорожка в центральном вертикальном коридоре
+  ctx.save();
+  fillStrokeRounded(
+    ctx,
+    14 * TILE_SIZE + 14,
+    5 * TILE_SIZE + 12,
+    TILE_SIZE * 2 - 28,
+    21 * TILE_SIZE,
+    12,
+    'rgba(109, 40, 217, 0.22)',
+    'rgba(251, 191, 36, 0.24)',
+    1.5
+  );
+  ctx.restore();
+
   // Стартовый холл
   const spawnCenter = tileToWorldCenter(PLAYER_SPAWN_CENTER);
   ctx.save();
-  ctx.fillStyle = 'rgba(139, 92, 246, 0.16)';
-  ctx.strokeStyle = 'rgba(167, 139, 250, 0.35)';
+  ctx.fillStyle = 'rgba(139, 92, 246, 0.2)';
+  ctx.strokeStyle = 'rgba(167, 139, 250, 0.42)';
   ctx.lineWidth = 2;
   roundedRectPath(ctx, spawnCenter.x - 42, spawnCenter.y - 22, 126, 86, 14);
   ctx.fill();
   ctx.stroke();
   ctx.font = '800 10px Rubik, Inter, sans-serif';
-  ctx.fillStyle = 'rgba(221, 214, 254, 0.65)';
+  ctx.fillStyle = 'rgba(233, 213, 255, 0.78)';
   ctx.textAlign = 'center';
   ctx.fillText('ХОЛЛ', spawnCenter.x + 21, spawnCenter.y + 24);
   ctx.restore();
 
-  // Алтарь Охотника наверху карты
+  // Мерцающие настенные факелы в коридорах
+  for (let i = 0; i < CORRIDOR_TORCHES.length; i += 1) {
+    const t = CORRIDOR_TORCHES[i];
+    if (
+      t.col < minCol - 1 ||
+      t.col > maxCol + 1 ||
+      t.row < minRow - 1 ||
+      t.row > maxRow + 1
+    ) {
+      continue;
+    }
+    const tx = (t.col + 0.5) * TILE_SIZE;
+    const ty = (t.row + 0.78) * TILE_SIZE;
+    const flick = 0.85 + Math.sin(timeSec * 9 + i * 2.1) * 0.15;
+
+    const glow = ctx.createRadialGradient(tx, ty + 6, 2, tx, ty + 6, 46 * flick);
+    glow.addColorStop(0, 'rgba(251, 191, 36, 0.34)');
+    glow.addColorStop(0.55, 'rgba(249, 115, 22, 0.12)');
+    glow.addColorStop(1, 'rgba(249, 115, 22, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(tx, ty + 6, 48, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Держатель факела + пламя
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(tx - 2.5, ty - 2, 5, 7);
+    ctx.fillStyle = '#F97316';
+    ctx.beginPath();
+    ctx.arc(tx, ty - 4, 4.2 * flick, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#FEF08A';
+    ctx.beginPath();
+    ctx.arc(tx, ty - 4.5, 2.2 * flick, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Красный магический алтарь Охотника наверху карты
   const altar = tileToWorldCenter(GHOST_SPAWN_TILE);
   const pulse = 0.88 + Math.sin(timeSec * 3.5) * 0.12;
   const grad = ctx.createRadialGradient(
@@ -239,20 +435,20 @@ function drawMapBase(
     6,
     altar.x + 22,
     altar.y,
-    54 * pulse
+    56 * pulse
   );
-  grad.addColorStop(0, 'rgba(244, 63, 94, 0.55)');
-  grad.addColorStop(0.6, 'rgba(168, 85, 247, 0.22)');
+  grad.addColorStop(0, 'rgba(244, 63, 94, 0.6)');
+  grad.addColorStop(0.6, 'rgba(168, 85, 247, 0.24)');
   grad.addColorStop(1, 'rgba(168, 85, 247, 0)');
   ctx.fillStyle = grad;
   ctx.beginPath();
-  ctx.arc(altar.x + 22, altar.y, 56, 0, Math.PI * 2);
+  ctx.arc(altar.x + 22, altar.y, 58, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.save();
   ctx.translate(altar.x + 22, altar.y);
   ctx.rotate(timeSec * 0.7);
-  ctx.strokeStyle = 'rgba(251, 113, 133, 0.65)';
+  ctx.strokeStyle = 'rgba(251, 113, 133, 0.7)';
   ctx.lineWidth = 2;
   ctx.setLineDash([7, 6]);
   ctx.beginPath();
@@ -283,26 +479,51 @@ function drawRoomInterior(
   const isBreached = room.locked && room.doorBroken && room.alive;
   const isEmpd = nowMs < room.empUntil;
 
-  // Деревянные доски пола
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(ix, iy, iw, ih);
-  ctx.clip();
+  const customRoomFloor = getDormAsset('floor_room');
+  const baked = getBakedTiles();
 
-  const plankH = 14;
-  for (let py = iy; py < iy + ih; py += plankH) {
-    const idx = Math.floor((py - iy) / plankH);
-    ctx.fillStyle = isEliminated
-      ? idx % 2 === 0
-        ? '#261E2C'
-        : '#1E1724'
-      : idx % 2 === 0
-        ? '#584137'
-        : '#4E3930';
-    ctx.fillRect(ix, py, iw, plankH - 1);
+  // Пол комнаты (текстура дерева или пользовательский PNG)
+  for (let r = def.innerY; r < def.innerY + def.innerH; r += 1) {
+    for (let c = def.innerX; c < def.innerX + def.innerW; c += 1) {
+      const wx = c * TILE_SIZE;
+      const wy = r * TILE_SIZE;
+      if (customRoomFloor && !isEliminated) {
+        ctx.drawImage(customRoomFloor, wx, wy, TILE_SIZE, TILE_SIZE);
+      } else if (baked) {
+        ctx.drawImage(
+          isEliminated ? baked.roomBroken : baked.roomWood,
+          wx,
+          wy
+        );
+      } else {
+        ctx.fillStyle = isEliminated ? '#221B29' : '#563F35';
+        ctx.fillRect(wx, wy, TILE_SIZE, TILE_SIZE);
+      }
+    }
   }
 
-  // Тёплая лампа (или тревожный красный свет при проломе двери)
+  // Декоративный коврик в центре комнаты
+  if (!isEliminated) {
+    ctx.save();
+    ctx.fillStyle = isMine
+      ? 'rgba(139, 92, 246, 0.24)'
+      : def.sizeTag === 'XL'
+        ? 'rgba(245, 158, 11, 0.2)'
+        : 'rgba(56, 189, 248, 0.14)';
+    ctx.strokeStyle = isMine
+      ? 'rgba(196, 181, 253, 0.35)'
+      : 'rgba(255, 255, 255, 0.12)';
+    ctx.lineWidth = 1.5;
+    roundedRectPath(ctx, ix + 14, iy + 14, iw - 28, ih - 28, 12);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Внутренняя тень от стен + тёплый свет лампы или красная тревога при проломе
+  ctx.fillStyle = 'rgba(0,0,0,0.2)';
+  ctx.fillRect(ix, iy, iw, 6);
+
   if (room.locked && room.alive) {
     const rad = Math.max(iw, ih) * 0.75;
     const lg = ctx.createRadialGradient(
@@ -314,20 +535,19 @@ function drawRoomInterior(
       rad
     );
     if (isBreached) {
-      const alarm = 0.14 + Math.sin(timeSec * 8) * 0.06;
+      const alarm = 0.16 + Math.sin(timeSec * 8) * 0.07;
       lg.addColorStop(0, `rgba(244, 63, 94, ${alarm})`);
       lg.addColorStop(1, 'rgba(244, 63, 94, 0)');
     } else {
       lg.addColorStop(
         0,
-        isMine ? 'rgba(254, 240, 138, 0.17)' : 'rgba(254, 240, 138, 0.1)'
+        isMine ? 'rgba(254, 240, 138, 0.18)' : 'rgba(254, 240, 138, 0.11)'
       );
       lg.addColorStop(1, 'rgba(254, 240, 138, 0)');
     }
     ctx.fillStyle = lg;
     ctx.fillRect(ix, iy, iw, ih);
   }
-  ctx.restore();
 
   // Внутренняя рамка комнаты
   ctx.strokeStyle = isBreached
@@ -364,11 +584,11 @@ function drawRoomInterior(
           TILE_SIZE - 10,
           TILE_SIZE - 10,
           7,
-          isSelected ? 'rgba(253, 224, 71, 0.22)' : 'rgba(15, 23, 42, 0.28)',
-          isSelected ? '#FDE047' : 'rgba(255, 255, 255, 0.18)',
+          isSelected ? 'rgba(253, 224, 71, 0.24)' : 'rgba(15, 23, 42, 0.3)',
+          isSelected ? '#FDE047' : 'rgba(255, 255, 255, 0.2)',
           isSelected ? 2 : 1
         );
-        ctx.strokeStyle = isSelected ? '#FDE047' : 'rgba(255, 255, 255, 0.22)';
+        ctx.strokeStyle = isSelected ? '#FDE047' : 'rgba(255, 255, 255, 0.24)';
         ctx.lineWidth = 1.6;
         const cx = tx + TILE_SIZE / 2;
         const cy = ty + TILE_SIZE / 2;
@@ -474,36 +694,9 @@ function drawCartoonBed(
   isSelected: boolean,
   timeSec: number
 ): void {
+  const customBed = getDormAsset('bed');
   const lv = room.bedLevel;
   const sleeping = room.locked && room.alive;
-
-  const framePalette = [
-    '#8B5A3C',
-    '#A16207',
-    '#0F766E',
-    '#2563EB',
-    '#7C3AED',
-    '#DB2777',
-    '#D97706',
-    '#06B6D4',
-    '#6366F1',
-    '#E11D48',
-  ];
-  const blanketPalette = [
-    '#3B82F6',
-    '#10B981',
-    '#F59E0B',
-    '#EC4899',
-    '#8B5CF6',
-    '#EF4444',
-    '#FBBF24',
-    '#38BDF8',
-    '#A855F7',
-    '#22D3EE',
-  ];
-
-  const frame = framePalette[Math.min(9, lv - 1)];
-  const blanket = blanketPalette[Math.min(9, lv - 1)];
 
   if (isSelected) {
     ctx.strokeStyle = '#FDE047';
@@ -517,38 +710,70 @@ function drawCartoonBed(
     ctx.globalAlpha = 0.4;
   }
 
-  ctx.fillStyle = 'rgba(0,0,0,0.35)';
-  roundedRectPath(ctx, x - 16, y - 16, 34, 36, 7);
-  ctx.fill();
+  if (customBed) {
+    ctx.drawImage(customBed, x - 20, y - 20, 40, 40);
+  } else {
+    const framePalette = [
+      '#8B5A3C',
+      '#A16207',
+      '#0F766E',
+      '#2563EB',
+      '#7C3AED',
+      '#DB2777',
+      '#D97706',
+      '#06B6D4',
+      '#6366F1',
+      '#E11D48',
+    ];
+    const blanketPalette = [
+      '#3B82F6',
+      '#10B981',
+      '#F59E0B',
+      '#EC4899',
+      '#8B5CF6',
+      '#EF4444',
+      '#FBBF24',
+      '#38BDF8',
+      '#A855F7',
+      '#22D3EE',
+    ];
 
-  fillStrokeRounded(ctx, x - 18, y - 19, 36, 38, 7, frame, INK, 2);
-  fillStrokeRounded(ctx, x - 14, y - 14, 28, 30, 5, '#F8FAFC', INK, 1.2);
-  fillStrokeRounded(ctx, x - 11, y - 13, 22, 10, 4, '#FFFFFF', '#CBD5E1', 1);
+    const frame = framePalette[Math.min(9, lv - 1)];
+    const blanket = blanketPalette[Math.min(9, lv - 1)];
 
-  const breathe = sleeping ? Math.sin(timeSec * 3.4 + room.index) * 1.1 : 0;
+    ctx.fillStyle = 'rgba(0,0,0,0.35)';
+    roundedRectPath(ctx, x - 16, y - 16, 34, 36, 7);
+    ctx.fill();
 
-  fillStrokeRounded(
-    ctx,
-    x - 14,
-    y - 2 - breathe * 0.4,
-    28,
-    18 + breathe * 0.4,
-    5,
-    blanket,
-    INK,
-    1.5
-  );
-  fillStrokeRounded(
-    ctx,
-    x - 13,
-    y - 3 - breathe * 0.4,
-    26,
-    4.5,
-    2,
-    'rgba(255,255,255,0.85)',
-    INK,
-    1
-  );
+    fillStrokeRounded(ctx, x - 18, y - 19, 36, 38, 7, frame, INK, 2);
+    fillStrokeRounded(ctx, x - 14, y - 14, 28, 30, 5, '#F8FAFC', INK, 1.2);
+    fillStrokeRounded(ctx, x - 11, y - 13, 22, 10, 4, '#FFFFFF', '#CBD5E1', 1);
+
+    const breathe = sleeping ? Math.sin(timeSec * 3.4 + room.index) * 1.1 : 0;
+
+    fillStrokeRounded(
+      ctx,
+      x - 14,
+      y - 2 - breathe * 0.4,
+      28,
+      18 + breathe * 0.4,
+      5,
+      blanket,
+      INK,
+      1.5
+    );
+    fillStrokeRounded(
+      ctx,
+      x - 13,
+      y - 3 - breathe * 0.4,
+      26,
+      4.5,
+      2,
+      'rgba(255,255,255,0.85)',
+      INK,
+      1
+    );
+  }
 
   if (sleeping) {
     const meta = getAvatarMeta(room.ownerAvatar);
@@ -592,7 +817,6 @@ function drawCartoonBed(
   ctx.textAlign = 'center';
   ctx.fillText(`У${lv}`, x, y + 18.2);
 
-  // Полоса HP кровати при прорыве или повреждении
   if (sleeping && (room.doorBroken || room.bedHp < room.bedMaxHp)) {
     drawMiniHpBar(ctx, x, y - 26, 36, room.bedHp, room.bedMaxHp);
   }
@@ -609,6 +833,7 @@ function drawCartoonDoor(
   nowMs: number,
   timeSec: number
 ): void {
+  const customDoor = getDormAsset('door');
   const dc = tileToWorldCenter(def.doorTile);
   const horizontal = def.doorSide === 'north' || def.doorSide === 'south';
 
@@ -620,7 +845,7 @@ function drawCartoonDoor(
     TILE_SIZE
   );
 
-  // Проломленная дверь (комната ещё жива, но Охотник может заходить внутрь!)
+  // Проломленная дверь (обломки по краям проёма)
   if (room.locked && room.doorBroken && room.alive) {
     if (isSelected) {
       ctx.strokeStyle = '#FDE047';
@@ -635,7 +860,6 @@ function drawCartoonDoor(
       );
       ctx.stroke();
     }
-    // Обломки двери по краям проёма
     ctx.fillStyle = '#78350F';
     ctx.strokeStyle = INK;
     ctx.lineWidth = 1.4;
@@ -668,20 +892,6 @@ function drawCartoonDoor(
   const w = horizontal ? TILE_SIZE - 4 : 16;
   const h = horizontal ? 16 : TILE_SIZE - 4;
 
-  const doorColors = [
-    { fill: '#B4693E', trim: '#78350F' },
-    { fill: '#9A5B2C', trim: '#CBD5E1' },
-    { fill: '#64748B', trim: '#E2E8F0' },
-    { fill: '#475569', trim: '#F59E0B' },
-    { fill: '#CBD5E1', trim: '#64748B' },
-    { fill: '#F59E0B', trim: '#FEF08A' },
-    { fill: '#38BDF8', trim: '#E0F2FE' },
-    { fill: '#4C1D95', trim: '#C084FC' },
-    { fill: '#EC4899', trim: '#FBCFE8' },
-    { fill: '#06B6D4', trim: '#FEF08A' },
-  ];
-  const pal = doorColors[Math.min(9, room.doorLevel - 1)];
-
   if (isSelected) {
     ctx.strokeStyle = '#FDE047';
     ctx.lineWidth = 2.6;
@@ -700,13 +910,35 @@ function drawCartoonDoor(
     ctx.restore();
   }
 
-  fillStrokeRounded(ctx, cx - w / 2, cy - h / 2, w, h, 4, pal.fill, INK, 2);
-
-  ctx.fillStyle = pal.trim;
-  if (horizontal) {
-    ctx.fillRect(cx - w / 2 + 5, cy - 2, w - 10, 4);
+  if (customDoor) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    if (!horizontal) ctx.rotate(Math.PI / 2);
+    ctx.drawImage(customDoor, -(TILE_SIZE - 4) / 2, -10, TILE_SIZE - 4, 20);
+    ctx.restore();
   } else {
-    ctx.fillRect(cx - 2, cy - h / 2 + 5, 4, h - 10);
+    const doorColors = [
+      { fill: '#B4693E', trim: '#78350F' },
+      { fill: '#9A5B2C', trim: '#CBD5E1' },
+      { fill: '#64748B', trim: '#E2E8F0' },
+      { fill: '#475569', trim: '#F59E0B' },
+      { fill: '#CBD5E1', trim: '#64748B' },
+      { fill: '#F59E0B', trim: '#FEF08A' },
+      { fill: '#38BDF8', trim: '#E0F2FE' },
+      { fill: '#4C1D95', trim: '#C084FC' },
+      { fill: '#EC4899', trim: '#FBCFE8' },
+      { fill: '#06B6D4', trim: '#FEF08A' },
+    ];
+    const pal = doorColors[Math.min(9, room.doorLevel - 1)];
+
+    fillStrokeRounded(ctx, cx - w / 2, cy - h / 2, w, h, 4, pal.fill, INK, 2);
+
+    ctx.fillStyle = pal.trim;
+    if (horizontal) {
+      ctx.fillRect(cx - w / 2 + 5, cy - 2, w - 10, 4);
+    } else {
+      ctx.fillRect(cx - 2, cy - h / 2 + 5, 4, h - 10);
+    }
   }
 
   const hpRatio = room.doorMaxHp > 0 ? room.doorHp / room.doorMaxHp : 1;
@@ -772,7 +1004,6 @@ function drawPlacedBuilding(
     ctx.stroke();
   }
 
-  // Полоса HP постройки, если Охотник начал её ломать
   if (building.hp < building.maxHp && building.maxHp > 0) {
     drawMiniHpBar(ctx, x, y - 21, 30, building.hp, building.maxHp);
   }
@@ -798,6 +1029,26 @@ function drawBuildingSprite(
 ): void {
   switch (type) {
     case 'turret': {
+      const customBase = getDormAsset('turret_base');
+      const customGun = getDormAsset('turret_gun');
+      const angle = Math.atan2(ghostPos.y - y, ghostPos.x - x);
+      const kick = recoil * 3.5;
+
+      if (customBase) {
+        ctx.drawImage(customBase, x - 16, y - 16, 32, 32);
+      } else {
+        fillStrokeRounded(ctx, x - 14, y - 14, 28, 28, 7, '#334155', INK, 1.8);
+      }
+
+      if (customGun) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(angle);
+        ctx.drawImage(customGun, -16 - kick, -16, 32, 32);
+        ctx.restore();
+        return;
+      }
+
       const palette = [
         '#38BDF8',
         '#22D3EE',
@@ -813,10 +1064,6 @@ function drawBuildingSprite(
         '#FFFFFF',
       ];
       const col = palette[Math.min(11, level - 1)];
-      fillStrokeRounded(ctx, x - 14, y - 14, 28, 28, 7, '#334155', INK, 1.8);
-
-      const angle = Math.atan2(ghostPos.y - y, ghostPos.x - x);
-      const kick = recoil * 3.5;
 
       ctx.save();
       ctx.translate(x, y);
@@ -853,7 +1100,6 @@ function drawBuildingSprite(
       ];
       const fill = cols[Math.min(5, level - 1)];
       fillStrokeRounded(ctx, x - 16, y - 15, 32, 30, 6, fill, INK, 2.2);
-      // Бронепластины и заклёпки
       ctx.strokeStyle = 'rgba(255,255,255,0.35)';
       ctx.lineWidth = 2;
       ctx.beginPath();
@@ -1043,7 +1289,6 @@ function drawBuildingSprite(
     }
 
     case 'overclock': {
-      // Ускоритель скорострельности — вращающаяся неоновая турбина
       fillStrokeRounded(ctx, x - 14, y - 14, 28, 28, 7, '#0F172A', INK, 1.8);
       ctx.save();
       ctx.translate(x, y);
@@ -1065,7 +1310,6 @@ function drawBuildingSprite(
     }
 
     case 'charm': {
-      // Святой оберег — светящийся золотой амулет
       fillStrokeRounded(ctx, x - 13, y - 13, 26, 26, 7, '#451A03', INK, 1.8);
       const glow = 0.75 + Math.sin(timeSec * 5) * 0.25;
       ctx.fillStyle = `rgba(253, 224, 71, ${glow})`;
@@ -1096,6 +1340,7 @@ function drawRunningSurvivor(
   isMe: boolean,
   timeSec: number
 ): void {
+  const customSurvivor = getDormAsset('survivor');
   const meta = getAvatarMeta(actor.avatar);
   const stride = actor.moving ? Math.sin(timeSec * 14) : 0;
   const bob = actor.moving ? Math.abs(Math.sin(timeSec * 14)) * 2.5 : 0;
@@ -1117,37 +1362,44 @@ function drawRunningSurvivor(
   ctx.ellipse(0, 14 + bob, 11, 5, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.fillStyle = '#1E293B';
-  ctx.strokeStyle = INK;
-  ctx.lineWidth = 1.6;
-  ctx.beginPath();
-  ctx.arc(-4 + stride * 3.5, 11, 3.6, 0, Math.PI * 2);
-  ctx.arc(4 - stride * 3.5, 11, 3.6, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
+  if (customSurvivor) {
+    ctx.save();
+    ctx.scale(dir, 1);
+    ctx.drawImage(customSurvivor, -16, -18, 32, 34);
+    ctx.restore();
+  } else {
+    ctx.fillStyle = '#1E293B';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(-4 + stride * 3.5, 11, 3.6, 0, Math.PI * 2);
+    ctx.arc(4 - stride * 3.5, 11, 3.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
 
-  fillStrokeRounded(ctx, -9, -2, 18, 14, 6, meta.bgFrom, INK, 1.8);
+    fillStrokeRounded(ctx, -9, -2, 18, 14, 6, meta.bgFrom, INK, 1.8);
 
-  ctx.fillStyle = '#FDE68A';
-  ctx.strokeStyle = INK;
-  ctx.lineWidth = 1.8;
-  ctx.beginPath();
-  ctx.arc(0, -8, 9.5, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
+    ctx.fillStyle = '#FDE68A';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(0, -8, 9.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
 
-  ctx.fillStyle = meta.accent;
-  ctx.beginPath();
-  ctx.arc(0, -10.5, 9.2, Math.PI, 0);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
+    ctx.fillStyle = meta.accent;
+    ctx.beginPath();
+    ctx.arc(0, -10.5, 9.2, Math.PI, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
 
-  ctx.fillStyle = '#0F172A';
-  ctx.beginPath();
-  ctx.arc(-2.5 + dir * 2, -7.5, 1.6, 0, Math.PI * 2);
-  ctx.arc(3 + dir * 2, -7.5, 1.6, 0, Math.PI * 2);
-  ctx.fill();
+    ctx.fillStyle = '#0F172A';
+    ctx.beginPath();
+    ctx.arc(-2.5 + dir * 2, -7.5, 1.6, 0, Math.PI * 2);
+    ctx.arc(3 + dir * 2, -7.5, 1.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   ctx.font = '800 10px Inter, sans-serif';
   ctx.textAlign = 'center';
@@ -1170,6 +1422,7 @@ function drawCartoonGhost(
   nowMs: number,
   timeSec: number
 ): void {
+  const customGhost = getDormAsset('ghost');
   const isRaging = nowMs < ghost.rageUntil || isBloodMoon;
   const isSlowed = nowMs < ghost.slowUntil;
   const isStunned = nowMs < ghost.stunUntil;
@@ -1206,95 +1459,102 @@ function drawCartoonGhost(
   ctx.ellipse(0, 24 - bob * 0.5, 16, 6, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  const bodyColor = isRaging
-    ? '#E11D48'
-    : isSlowed
-      ? '#38BDF8'
-      : ghost.level >= 7
-        ? '#BE123C'
-        : ghost.level >= 4
-          ? '#9333EA'
-          : '#7C3AED';
-  const bodyHighlight = isRaging ? '#FB7185' : isSlowed ? '#BAE6FD' : '#C084FC';
+  if (customGhost) {
+    ctx.save();
+    ctx.scale(dir, 1);
+    ctx.drawImage(customGhost, -22, -24, 44, 44);
+    ctx.restore();
+  } else {
+    const bodyColor = isRaging
+      ? '#E11D48'
+      : isSlowed
+        ? '#38BDF8'
+        : ghost.level >= 7
+          ? '#BE123C'
+          : ghost.level >= 4
+            ? '#9333EA'
+            : '#7C3AED';
+    const bodyHighlight = isRaging ? '#FB7185' : isSlowed ? '#BAE6FD' : '#C084FC';
 
-  const sway = Math.sin(timeSec * 8) * 2.5;
-  ctx.fillStyle = bodyColor;
-  ctx.strokeStyle = INK;
-  ctx.lineWidth = 2.4;
-  ctx.beginPath();
-  ctx.moveTo(-18, 2);
-  ctx.bezierCurveTo(-20, -22, 20, -22, 18, 2);
-  ctx.lineTo(19, 17);
-  ctx.quadraticCurveTo(12 + sway, 10, 6, 18);
-  ctx.quadraticCurveTo(sway, 11, -6, 18);
-  ctx.quadraticCurveTo(-12 + sway, 10, -19, 17);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
+    const sway = Math.sin(timeSec * 8) * 2.5;
+    ctx.fillStyle = bodyColor;
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(-18, 2);
+    ctx.bezierCurveTo(-20, -22, 20, -22, 18, 2);
+    ctx.lineTo(19, 17);
+    ctx.quadraticCurveTo(12 + sway, 10, 6, 18);
+    ctx.quadraticCurveTo(sway, 11, -6, 18);
+    ctx.quadraticCurveTo(-12 + sway, 10, -19, 17);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
 
-  ctx.fillStyle = bodyHighlight;
-  ctx.globalAlpha = 0.42;
-  ctx.beginPath();
-  ctx.ellipse(-5, -10, 7, 4, -0.35, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.globalAlpha = 1;
+    ctx.fillStyle = bodyHighlight;
+    ctx.globalAlpha = 0.42;
+    ctx.beginPath();
+    ctx.ellipse(-5, -10, 7, 4, -0.35, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
 
-  const hornScale = 1 + Math.min(0.75, (ghost.level - 1) * 0.08);
-  ctx.fillStyle = isRaging ? '#FDE047' : '#F59E0B';
-  ctx.strokeStyle = INK;
-  ctx.lineWidth = 2;
+    const hornScale = 1 + Math.min(0.75, (ghost.level - 1) * 0.08);
+    ctx.fillStyle = isRaging ? '#FDE047' : '#F59E0B';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2;
 
-  ctx.beginPath();
-  ctx.moveTo(-11, -13);
-  ctx.quadraticCurveTo(-19 * hornScale, -26 * hornScale, -7, -18);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-11, -13);
+    ctx.quadraticCurveTo(-19 * hornScale, -26 * hornScale, -7, -18);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
 
-  ctx.beginPath();
-  ctx.moveTo(11, -13);
-  ctx.quadraticCurveTo(19 * hornScale, -26 * hornScale, 7, -18);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(11, -13);
+    ctx.quadraticCurveTo(19 * hornScale, -26 * hornScale, 7, -18);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
 
-  const eyeShift = dir * 2.5;
-  ctx.fillStyle = isRaging ? '#FEF08A' : '#FFFFFF';
-  ctx.beginPath();
-  ctx.ellipse(-6 + eyeShift, -3, 4.2, 4.8, 0, 0, Math.PI * 2);
-  ctx.ellipse(6 + eyeShift, -3, 4.2, 4.8, 0, 0, Math.PI * 2);
-  ctx.fill();
+    const eyeShift = dir * 2.5;
+    ctx.fillStyle = isRaging ? '#FEF08A' : '#FFFFFF';
+    ctx.beginPath();
+    ctx.ellipse(-6 + eyeShift, -3, 4.2, 4.8, 0, 0, Math.PI * 2);
+    ctx.ellipse(6 + eyeShift, -3, 4.2, 4.8, 0, 0, Math.PI * 2);
+    ctx.fill();
 
-  ctx.fillStyle = isRaging ? '#DC2626' : '#0F172A';
-  ctx.beginPath();
-  ctx.arc(-5.5 + eyeShift + dir, -2.5, 2, 0, Math.PI * 2);
-  ctx.arc(6.5 + eyeShift + dir, -2.5, 2, 0, Math.PI * 2);
-  ctx.fill();
+    ctx.fillStyle = isRaging ? '#DC2626' : '#0F172A';
+    ctx.beginPath();
+    ctx.arc(-5.5 + eyeShift + dir, -2.5, 2, 0, Math.PI * 2);
+    ctx.arc(6.5 + eyeShift + dir, -2.5, 2, 0, Math.PI * 2);
+    ctx.fill();
 
-  ctx.strokeStyle = INK;
-  ctx.lineWidth = 2.4;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(-11 + eyeShift, -9);
-  ctx.lineTo(-2 + eyeShift, -6);
-  ctx.moveTo(11 + eyeShift, -9);
-  ctx.lineTo(2 + eyeShift, -6);
-  ctx.stroke();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-11 + eyeShift, -9);
+    ctx.lineTo(-2 + eyeShift, -6);
+    ctx.moveTo(11 + eyeShift, -9);
+    ctx.lineTo(2 + eyeShift, -6);
+    ctx.stroke();
 
-  ctx.fillStyle = '#1E102E';
-  ctx.beginPath();
-  ctx.arc(eyeShift, 5, 6.5, 0, Math.PI);
-  ctx.closePath();
-  ctx.fill();
-  ctx.fillStyle = '#FFFFFF';
-  ctx.beginPath();
-  ctx.moveTo(-4 + eyeShift, 5);
-  ctx.lineTo(-2 + eyeShift, 9);
-  ctx.lineTo(0 + eyeShift, 5);
-  ctx.lineTo(2 + eyeShift, 9);
-  ctx.lineTo(4 + eyeShift, 5);
-  ctx.closePath();
-  ctx.fill();
+    ctx.fillStyle = '#1E102E';
+    ctx.beginPath();
+    ctx.arc(eyeShift, 5, 6.5, 0, Math.PI);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.moveTo(-4 + eyeShift, 5);
+    ctx.lineTo(-2 + eyeShift, 9);
+    ctx.lineTo(0 + eyeShift, 5);
+    ctx.lineTo(2 + eyeShift, 9);
+    ctx.lineTo(4 + eyeShift, 5);
+    ctx.closePath();
+    ctx.fill();
+  }
 
   if (isStunned) {
     ctx.strokeStyle = '#FDBA74';
@@ -1355,7 +1615,7 @@ export function renderDormWorld(
   const isBloodMoon = nowMs < state.bloodMoonUntil;
 
   ctx.clearRect(0, 0, viewW, viewH);
-  ctx.fillStyle = '#0D101B';
+  ctx.fillStyle = '#0C0F1A';
   ctx.fillRect(0, 0, viewW, viewH);
 
   ctx.save();
@@ -1479,7 +1739,7 @@ export function renderDormWorld(
 
   ctx.restore();
 
-  // Атмосферная виньетка Кровавой луны поверх экрана
+  // Виньетка Кровавой луны
   if (isBloodMoon) {
     ctx.save();
     const edgeGrad = ctx.createRadialGradient(

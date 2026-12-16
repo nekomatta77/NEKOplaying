@@ -67,8 +67,8 @@ export interface DormRoomState {
   ownerAvatar: AvatarId;
   isBot: boolean;
   locked: boolean;
-  /** true, когда Охотник сломал дверь — комната пробита, но игрок жив, пока не сломана кровать */
   doorBroken: boolean;
+  doorBrokenAt: number;
   alive: boolean;
   bedLevel: number;
   bedHp: number;
@@ -85,7 +85,6 @@ export interface DormRoomState {
   charmCooldownUntil: number;
   empUntil: number;
   survivedSec: number;
-  /** Ключ: "col_row" -> PlacedBuilding */
   tiles?: Record<string, PlacedBuilding | null>;
 }
 
@@ -96,6 +95,8 @@ export interface SurvivorActor {
   isBot: boolean;
   x: number;
   y: number;
+  vx: number;
+  vy: number;
   facing: 'left' | 'right';
   moving: boolean;
   state: 'running' | 'sleeping' | 'dead';
@@ -117,13 +118,14 @@ export type GhostAiState =
 export interface GhostState {
   x: number;
   y: number;
+  vx: number;
+  vy: number;
   facing: 'left' | 'right';
   moving: boolean;
   level: number;
   xp: number;
   hp: number;
   maxHp: number;
-  /** Валюта и прокачка Охотника (для игрока-Охотника) */
   souls: number;
   dmgUpgrades: number;
   hpUpgrades: number;
@@ -150,6 +152,8 @@ export interface GhostState {
 export interface HunterInputState {
   x: number;
   y: number;
+  vx: number;
+  vy: number;
   facing: 'left' | 'right';
   moving: boolean;
   rageRequestedAt: number;

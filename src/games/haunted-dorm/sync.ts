@@ -79,6 +79,7 @@ export function createInitialHauntedDormState(
       isBot: false,
       locked: false,
       doorBroken: false,
+      doorBrokenAt: 0,
       alive: true,
       bedLevel: 1,
       bedHp: initialBedHp,
@@ -113,6 +114,8 @@ export function createInitialHauntedDormState(
       isBot: false,
       x: spawn.x,
       y: spawn.y,
+      vx: 0,
+      vy: 0,
       facing: idx % 2 === 0 ? 'left' : 'right',
       moving: false,
       state: 'running',
@@ -140,6 +143,8 @@ export function createInitialHauntedDormState(
       isBot: true,
       x: spawn.x,
       y: spawn.y,
+      vx: 0,
+      vy: 0,
       facing: i % 2 === 0 ? 'right' : 'left',
       moving: true,
       state: 'running',
@@ -168,6 +173,8 @@ export function createInitialHauntedDormState(
     ghost: {
       x: ghostSpawn.x,
       y: ghostSpawn.y,
+      vx: 0,
+      vy: 0,
       facing: 'left',
       moving: false,
       level: 1,
@@ -199,6 +206,8 @@ export function createInitialHauntedDormState(
     hunterInput: {
       x: ghostSpawn.x,
       y: ghostSpawn.y,
+      vx: 0,
+      vy: 0,
       facing: 'left',
       moving: false,
       rageRequestedAt: 0,
@@ -218,12 +227,16 @@ export async function syncSurvivorMove(
   uid: string,
   x: number,
   y: number,
+  vx: number,
+  vy: number,
   facing: 'left' | 'right',
   moving: boolean
 ): Promise<void> {
   await update(ref(db, `rooms/${roomCode}/gameState/survivors/${uid}`), {
     x: Math.round(x),
     y: Math.round(y),
+    vx: Math.round(vx),
+    vy: Math.round(vy),
     facing,
     moving,
     updatedAt: getServerNow(),
@@ -251,6 +264,7 @@ export async function claimBedAndSleep(
       isBot: false,
       locked: true,
       doorBroken: false,
+      doorBrokenAt: 0,
       alive: true,
     };
   });
@@ -266,6 +280,8 @@ export async function claimBedAndSleep(
     state: 'sleeping',
     roomIndex,
     moving: false,
+    vx: 0,
+    vy: 0,
     x: Math.round(bedPos.x),
     y: Math.round(bedPos.y),
     updatedAt: getServerNow(),

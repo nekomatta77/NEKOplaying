@@ -13,7 +13,6 @@ export interface LevelStat {
   goldCost: number;
   energyCost: number;
   value: number;
-  /** Минимальный уровень двери, требуемый для улучшения (только для кровати, как в оригинале) */
   reqDoorLevel?: number;
 }
 
@@ -32,7 +31,6 @@ export interface BuildingMeta {
   levels: readonly LevelStat[];
 }
 
-/** 10 уровней кровати со сбалансированной связкой Кровать ↔ Дверь */
 export const BED_LEVELS: readonly LevelStat[] = [
   { level: 1, name: 'Раскладушка', goldCost: 0, energyCost: 0, value: 2 },
   { level: 2, name: 'Деревянная', goldCost: 24, energyCost: 0, value: 4 },
@@ -46,7 +44,6 @@ export const BED_LEVELS: readonly LevelStat[] = [
   { level: 10, name: 'Неоновый трон', goldCost: 6800, energyCost: 140, value: 1024, reqDoorLevel: 8 },
 ];
 
-/** 10 уровней двери (усиленный запас прочности для долгих осад) */
 export const DOOR_LEVELS: readonly LevelStat[] = [
   { level: 1, name: 'Деревянная', goldCost: 0, energyCost: 0, value: 180 },
   { level: 2, name: 'Дубовая', goldCost: 18, energyCost: 0, value: 380 },
@@ -60,7 +57,6 @@ export const DOOR_LEVELS: readonly LevelStat[] = [
   { level: 10, name: 'Титан-барьер', goldCost: 6000, energyCost: 220, value: 72000 },
 ];
 
-/** 12 уровней Турели (плавный скейлинг против 12 уровней Охотника) */
 export const TURRET_LEVELS: readonly TurretLevelStat[] = [
   { level: 1, name: 'Мини-пушка', goldCost: 10, energyCost: 0, value: 8, range: 215, fireIntervalMs: 1020 },
   { level: 2, name: 'Пушка II', goldCost: 22, energyCost: 0, value: 16, range: 228, fireIntervalMs: 970 },
@@ -76,7 +72,6 @@ export const TURRET_LEVELS: readonly TurretLevelStat[] = [
   { level: 12, name: 'Омега-пушка', goldCost: 16000, energyCost: 480, value: 11500, range: 410, fireIntervalMs: 510 },
 ];
 
-/** Игровая приставка (выработка электричества ⚡/с) */
 export const CONSOLE_LEVELS: readonly LevelStat[] = [
   { level: 1, name: 'Приставка', goldCost: 180, energyCost: 0, value: 1 },
   { level: 2, name: 'Игровой ПК', goldCost: 380, energyCost: 0, value: 2 },
@@ -87,7 +82,6 @@ export const CONSOLE_LEVELS: readonly LevelStat[] = [
   { level: 7, name: 'Термояд-ядро', goldCost: 11000, energyCost: 0, value: 64 },
 ];
 
-/** Шахта (дополнительное золото/с за энергию) */
 export const MINE_LEVELS: readonly LevelStat[] = [
   { level: 1, name: 'Медная шахта', goldCost: 0, energyCost: 8, value: 10 },
   { level: 2, name: 'Серебряная', goldCost: 0, energyCost: 24, value: 28 },
@@ -96,7 +90,6 @@ export const MINE_LEVELS: readonly LevelStat[] = [
   { level: 5, name: 'Неоновая жила', goldCost: 0, energyCost: 260, value: 420 },
 ];
 
-/** Ремонтный стол (% от макс. HP двери/кровати в секунду) */
 export const REPAIR_LEVELS: readonly LevelStat[] = [
   { level: 1, name: 'Рем-стол', goldCost: 64, energyCost: 0, value: 2 },
   { level: 2, name: 'Мастерская', goldCost: 180, energyCost: 8, value: 3.5 },
@@ -105,17 +98,15 @@ export const REPAIR_LEVELS: readonly LevelStat[] = [
   { level: 5, name: 'Авто-фабрика', goldCost: 1900, energyCost: 110, value: 11 },
 ];
 
-/** Баррикада — внутренняя стена с огромным HP, тормозящая Охотника при прорыве комнаты! */
 export const BARRICADE_LEVELS: readonly LevelStat[] = [
-  { level: 1, name: 'Шкаф-баррикада', goldCost: 24, energyCost: 0, value: 240 },
-  { level: 2, name: 'Стальной блок', goldCost: 65, energyCost: 0, value: 620 },
-  { level: 3, name: 'Бетонный дот', goldCost: 160, energyCost: 6, value: 1600 },
-  { level: 4, name: 'Бронестена', goldCost: 380, energyCost: 18, value: 4200 },
-  { level: 5, name: 'Титан-щит', goldCost: 900, energyCost: 42, value: 10500 },
-  { level: 6, name: 'Силовой куб', goldCost: 2100, energyCost: 96, value: 24000 },
+  { level: 1, name: 'Шкаф-баррикада', goldCost: 24, energyCost: 0, value: 280 },
+  { level: 2, name: 'Стальной блок', goldCost: 65, energyCost: 0, value: 720 },
+  { level: 3, name: 'Бетонный дот', goldCost: 160, energyCost: 6, value: 1850 },
+  { level: 4, name: 'Бронестена', goldCost: 380, energyCost: 18, value: 4600 },
+  { level: 5, name: 'Титан-щит', goldCost: 900, energyCost: 42, value: 11500 },
+  { level: 6, name: 'Силовой куб', goldCost: 2100, energyCost: 96, value: 26000 },
 ];
 
-/** Спецтехника / Чёрный рынок */
 export const ATM_LEVELS: readonly LevelStat[] = [
   { level: 1, name: 'Банкомат', goldCost: 120, energyCost: 14, value: 10 },
   { level: 2, name: 'Супер-Банкомат', goldCost: 360, energyCost: 44, value: 28 },
@@ -165,7 +156,7 @@ export const BUILDING_CATALOG: readonly BuildingMeta[] = [
     title: 'Турель',
     shortDesc: 'Стреляет по Охотнику',
     maxPerRoom: 19,
-    baseHp: 90,
+    baseHp: 130,
     levels: TURRET_LEVELS,
   },
   {
@@ -174,7 +165,7 @@ export const BUILDING_CATALOG: readonly BuildingMeta[] = [
     title: 'Баррикада',
     shortDesc: 'Стена внутри комнаты',
     maxPerRoom: 8,
-    baseHp: 240,
+    baseHp: 280,
     levels: BARRICADE_LEVELS,
   },
   {
@@ -183,7 +174,7 @@ export const BUILDING_CATALOG: readonly BuildingMeta[] = [
     title: 'Приставка',
     shortDesc: 'Даёт ⚡ энергию/с',
     maxPerRoom: 6,
-    baseHp: 85,
+    baseHp: 120,
     levels: CONSOLE_LEVELS,
   },
   {
@@ -192,7 +183,7 @@ export const BUILDING_CATALOG: readonly BuildingMeta[] = [
     title: 'Рем-стол',
     shortDesc: 'Чинит дверь и кровать',
     maxPerRoom: 4,
-    baseHp: 110,
+    baseHp: 150,
     levels: REPAIR_LEVELS,
   },
   {
@@ -201,7 +192,7 @@ export const BUILDING_CATALOG: readonly BuildingMeta[] = [
     title: 'Шахта',
     shortDesc: 'Добывает 💰 за ⚡',
     maxPerRoom: 4,
-    baseHp: 120,
+    baseHp: 160,
     levels: MINE_LEVELS,
   },
   {
@@ -210,7 +201,7 @@ export const BUILDING_CATALOG: readonly BuildingMeta[] = [
     title: 'Оберег',
     shortDesc: 'Отбросит при проломе двери',
     maxPerRoom: 1,
-    baseHp: 180,
+    baseHp: 240,
     levels: CHARM_LEVELS,
   },
   {
@@ -219,7 +210,7 @@ export const BUILDING_CATALOG: readonly BuildingMeta[] = [
     title: 'Банкомат',
     shortDesc: '+💰 за выстрелы турелей',
     maxPerRoom: 1,
-    baseHp: 140,
+    baseHp: 180,
     levels: ATM_LEVELS,
   },
   {
@@ -228,7 +219,7 @@ export const BUILDING_CATALOG: readonly BuildingMeta[] = [
     title: 'Разрядник',
     shortDesc: 'Бьёт Охотника током',
     maxPerRoom: 1,
-    baseHp: 160,
+    baseHp: 210,
     levels: THORNS_LEVELS,
   },
   {
@@ -237,7 +228,7 @@ export const BUILDING_CATALOG: readonly BuildingMeta[] = [
     title: 'Холодильник',
     shortDesc: 'Замедляет Охотника',
     maxPerRoom: 1,
-    baseHp: 150,
+    baseHp: 200,
     levels: FRIDGE_LEVELS,
   },
   {
@@ -246,7 +237,7 @@ export const BUILDING_CATALOG: readonly BuildingMeta[] = [
     title: 'Энергощит',
     shortDesc: 'Неуязвимость при <30% HP',
     maxPerRoom: 1,
-    baseHp: 180,
+    baseHp: 240,
     levels: SHIELD_LEVELS,
   },
   {
@@ -255,7 +246,7 @@ export const BUILDING_CATALOG: readonly BuildingMeta[] = [
     title: 'Капкан',
     shortDesc: 'Обездвиживает Охотника',
     maxPerRoom: 1,
-    baseHp: 140,
+    baseHp: 190,
     levels: TRAP_LEVELS,
   },
   {
@@ -264,7 +255,7 @@ export const BUILDING_CATALOG: readonly BuildingMeta[] = [
     title: 'Усилитель',
     shortDesc: '+35%/+65% урона турелей',
     maxPerRoom: 1,
-    baseHp: 160,
+    baseHp: 220,
     levels: AMPLIFIER_LEVELS,
   },
   {
@@ -273,7 +264,7 @@ export const BUILDING_CATALOG: readonly BuildingMeta[] = [
     title: 'Ускоритель',
     shortDesc: '+25%/+45% скорострельности',
     maxPerRoom: 1,
-    baseHp: 160,
+    baseHp: 220,
     levels: OVERCLOCK_LEVELS,
   },
 ];
@@ -290,23 +281,25 @@ export function getBuildingMeta(type: BuildingType): BuildingMeta {
   return CATALOG_MAP[type];
 }
 
-/**
- * Прочность любой постройки внутри комнаты (Охотнику приходится ломать их на пути к кровати).
- */
 export function getBuildingMaxHp(type: BuildingType, level: number): number {
   if (type === 'barricade') {
     const idx = Math.max(0, Math.min(BARRICADE_LEVELS.length - 1, level - 1));
     return BARRICADE_LEVELS[idx].value;
   }
   const meta = getBuildingMeta(type);
-  return Math.round(meta.baseHp * Math.pow(1.62, Math.max(0, level - 1)));
+  return Math.round(meta.baseHp * Math.pow(1.68, Math.max(0, level - 1)));
 }
 
 /**
- * Последний рубеж — прочность самой кровати, когда Охотник уже ворвался в комнату.
+ * Усиленная прочность кровати — реальный последний рубеж на 4–8 ударов после пролома двери.
  */
+const BED_HP_TABLE = [
+  260, 480, 920, 1750, 3200, 5800, 10200, 18000, 31000, 52000,
+] as const;
+
 export function getBedMaxHp(bedLevel: number): number {
-  return Math.round(90 * Math.pow(1.68, Math.max(0, bedLevel - 1)));
+  const idx = Math.max(0, Math.min(BED_HP_TABLE.length - 1, bedLevel - 1));
+  return BED_HP_TABLE[idx];
 }
 
 export interface GhostLevelStat {
@@ -316,7 +309,6 @@ export interface GhostLevelStat {
   xpToNext: number;
 }
 
-/** 12 уровней Охотника: плавный старт, мощная середина и напряжённый финал */
 export const GHOST_LEVELS: readonly GhostLevelStat[] = [
   { level: 1, maxHp: 320, damage: 14, xpToNext: 75 },
   { level: 2, maxHp: 620, damage: 26, xpToNext: 120 },
@@ -349,7 +341,6 @@ export function getGhostBaseStat(
   return base;
 }
 
-/** Эффективные характеристики Охотника с учётом купленных игроком апгрейдов и Кровавой луны */
 export function getGhostEffectiveDamage(
   ghost: GhostState,
   mode: HauntedDormMode,
