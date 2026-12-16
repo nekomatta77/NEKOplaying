@@ -125,18 +125,23 @@ function PlatformApp() {
     void initAuth();
   }, [initAuth]);
 
+  // Глобальный онлайн активен всегда (лёгкий узел /presence)
   useEffect(() => {
     if (!uid) return;
     const stopPresence = trackPresence(uid);
     const stopOnlineCount = subscribeOnlineCount(setOnlineCount);
-    const stopPublicRooms = subscribePublicRooms(setPublicRooms);
 
     return () => {
       stopPresence();
       stopOnlineCount();
-      stopPublicRooms();
     };
   }, [uid]);
+
+  // Подписка на общий список /rooms работает ТОЛЬКО в лобби — не грузит трафик во время матча
+  useEffect(() => {
+    if (!uid || activeRoomCode) return;
+    return subscribePublicRooms(setPublicRooms);
+  }, [uid, activeRoomCode]);
 
   useEffect(() => {
     if (!uid || !profile || sessionRestoredRef.current) return;
@@ -199,12 +204,13 @@ function PlatformApp() {
     };
   }, [uid, activeRoomCode, showToast]);
 
-  const currentPlayerInRoom = uid ? activeRoom?.players?.[uid] : undefined;
+  // Регистрируем onDisconnect() ровно 1 раз при входе в комнату (зависимость от булева флага, не от объекта)
+  const isPlayerInRoom = Boolean(uid && activeRoom?.players?.[uid]);
 
   useEffect(() => {
-    if (!activeRoomCode || !currentPlayerInRoom) return;
-    return bindRoomPresence(activeRoomCode, currentPlayerInRoom);
-  }, [activeRoomCode, currentPlayerInRoom]);
+    if (!activeRoomCode || !uid || !isPlayerInRoom) return;
+    return bindRoomPresence(activeRoomCode, uid);
+  }, [activeRoomCode, uid, isPlayerInRoom]);
 
   const handleAuthComplete = async (nextProfile: PlayerProfile) => {
     saveProfile(nextProfile);

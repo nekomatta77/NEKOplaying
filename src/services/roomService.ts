@@ -77,6 +77,15 @@ function wasPlayerInActiveGame(room: RoomData, uid: string): boolean {
     return true;
   }
 
+  const survivorsMap = gs.survivors as Record<string, unknown> | undefined;
+  if (survivorsMap && typeof survivorsMap === 'object' && uid in survivorsMap) {
+    return true;
+  }
+
+  if (gs.hunterUid === uid) {
+    return true;
+  }
+
   const scoresMap = gs.scores as Record<string, unknown> | undefined;
   if (scoresMap && typeof scoresMap === 'object' && uid in scoresMap) {
     return true;
@@ -91,14 +100,14 @@ export function getSortedPlayers(room: RoomData | null): RoomPlayer[] {
 }
 
 /**
- * Вешает onDisconnect() только на узел игрока внутри комнаты.
+ * Вешает onDisconnect() только на узел игрока внутри комнаты (1 раз при входе).
  */
 export function bindRoomPresence(
   roomCode: string,
-  player: RoomPlayer
+  uid: string
 ): () => void {
   const connectedRef = ref(db, '.info/connected');
-  const playerRef = ref(db, `rooms/${roomCode}/players/${player.uid}`);
+  const playerRef = ref(db, `rooms/${roomCode}/players/${uid}`);
 
   const unsubscribe = onValue(connectedRef, (snap) => {
     if (snap.val() !== true) return;
