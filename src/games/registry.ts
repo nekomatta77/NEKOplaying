@@ -1,8 +1,10 @@
 import type { ComponentType } from 'react';
-import { LayoutGrid, Zap, type LucideIcon } from 'lucide-react';
+import { Ghost, LayoutGrid, Zap, type LucideIcon } from 'lucide-react';
 import type { GameComponentProps, RoomPlayer } from '../types/platform';
 import { BlockBlastGame } from './block-blast/BlockBlastGame';
 import { createInitialBlockBlastState } from './block-blast/sync';
+import { HauntedDormGame } from './haunted-dorm/HauntedDormGame';
+import { createInitialHauntedDormState } from './haunted-dorm/sync';
 import { ReactionDuelGame } from './reaction-duel/ReactionDuelGame';
 import { createInitialReactionState } from './reaction-duel/sync';
 
@@ -36,6 +38,29 @@ export interface GameModule {
 }
 
 export const GAMES_REGISTRY: GameModule[] = [
+  {
+    id: 'haunted-dorm',
+    title: 'Ночная общага',
+    subtitle: 'Защита комнаты от Охотника',
+    description:
+      'Займи комнату, ложись спать, качай кровать и дверь, строй турели и переживи ночь.',
+    minPlayers: 2,
+    maxPlayers: 6,
+    durationLabel: '3 мин',
+    tags: ['Защита', 'Кооп'],
+    status: 'available',
+    gradientFrom: '#7C3AED',
+    gradientTo: '#E11D48',
+    icon: Ghost,
+    defaultMode: 'coop',
+    modes: [
+      { id: 'coop', label: 'Против ИИ' },
+      { id: 'nightmare', label: 'Кошмар' },
+      { id: 'hunter', label: 'Охотник' },
+    ],
+    createInitialState: createInitialHauntedDormState,
+    component: HauntedDormGame,
+  },
   {
     id: 'block-blast',
     title: 'Block Blast',
