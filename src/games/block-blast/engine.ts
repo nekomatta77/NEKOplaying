@@ -2,6 +2,7 @@ import {
   BOARD_SIZE,
   EMPTY_CELL,
   STONE_CELL,
+  type AttackTargetStrategy,
   type BlockBlastMode,
   type BlockBlastPersonalBest,
   type BlockShape,
@@ -23,7 +24,7 @@ export interface BlockColorStyle {
   glow: string;
 }
 
-/** Палитра 1..8 для обычных блоков (индекс 0 зарезервирован под пустую клетку) */
+/** Палитра 1..8 для обычных блоков + 9 для каменного блока */
 export const BLOCK_COLORS: Record<number, BlockColorStyle> = {
   1: { base: '#22D3EE', light: '#67E8F9', dark: '#0E7490', glow: 'rgba(34,211,238,0.45)' },
   2: { base: '#A855F7', light: '#C084FC', dark: '#6B21A8', glow: 'rgba(168,85,247,0.45)' },
@@ -37,7 +38,7 @@ export const BLOCK_COLORS: Record<number, BlockColorStyle> = {
     base: '#475569',
     light: '#64748B',
     dark: '#1E293B',
-    glow: 'rgba(148,163,184,0.3)',
+    glow: 'rgba(148,163,184,0.35)',
   },
 };
 
@@ -269,10 +270,6 @@ export function hasAnyValidMove(
   return false;
 }
 
-/**
- * Генерирует лоток из 3 фигур. Если поле ещё просторное (>= 20 пустых клеток),
- * выполняет до 3 перебросов, чтобы хотя бы одна фигура помещалась.
- */
 export function generateRandomTray(
   grid?: BoardGrid,
   allowAssist = true
@@ -290,9 +287,6 @@ export function generateRandomTray(
   return lastTray;
 }
 
-/**
- * Мягкий «магнит» к ближайшей допустимой позиции при небольшом промахе пальцем.
- */
 export function findBestSnapPosition(
   grid: BoardGrid,
   shape: BlockShape,
@@ -326,9 +320,6 @@ export function findBestSnapPosition(
   return best;
 }
 
-/**
- * Вычисляет в реальном времени, какие строки/столбцы сгорят до отпускания фигуры.
- */
 export function previewPlacementClears(
   grid: BoardGrid,
   shape: BlockShape,
@@ -460,7 +451,7 @@ export function applyPlacement(
   else if (linesCleared >= 5) linePts = linesCleared * 160;
 
   const comboMult = linesCleared > 0 ? 1 + (nextCombo - 1) * 0.35 : 1;
-  const stoneBonus = stoneCleared * 45;
+  const stoneBonus = stoneCleared * 55;
   const allClearBonus = allClear ? 320 : 0;
   const moveScore = Math.round(placedPts + linePts * comboMult + stoneBonus + allClearBonus);
 
@@ -497,50 +488,64 @@ export function getThemeByIndex(index: number): BoardTheme {
 }
 
 // =====================================================================
-// РЕЖИМ «ДУЭЛЬ / АТАКА»
+// РЕЖИМ «ДУЭЛЬ / АТАКА» (сбалансированная, динамичная и честная логика)
 // =====================================================================
 
+/**
+ * Расчёт исходящей атаки:
+ * - All Clear или 4+ линии: 3 камня
+ * - 3 линии, либо 2 линии в комбо x2+, либо комбо x4+: 2 камня
+ * - 2 линии или комбо x3: 1 камень
+ */
 export function calculateOutgoingAttack(
   linesCleared: number,
-  nextCombo: number
+  nextCombo: number,
+  allClear = false
 ): number {
-  if (linesCleared >= 4) return 3;
-  if (linesCleared === 3 || nextCombo >= 5) return 2;
-  if (nextCombo >= 3) return 1;
+  if (allClear || linesCleared >= 4) return 3;
+  if (
+    linesCleared === 3 ||
+    (linesCleared >= 2 && nextCombo >= 2) ||
+    nextCombo >= 4
+  ) {
+    return 2;
+  }
+  if (linesCleared === 2 || nextCombo >= 3) return 1;
   return 0;
 }
 
 /**
  * Разрешение входящей атаки на текущем ходе:
- * - 2+ линии полностью блокируют и отражают атаку;
- * - 1 линия с комбо x2+ гасит до 2 каменных клеток;
- * - 1 линия гасит 1 каменную клетку;
- * - пустой ход приводит к падению камней на поле.
+ * - All Clear: полностью отражает атаку (минимум 2 камня);
+ * - 2+ линии: полностью блокирует и отражает обратно;
+ * - 1 линия в комбо x2+: блокирует до 2 камней;
+ * - 1 линия: блокирует 1 камень;
+ * - ход без очистки: все оставшиеся камни падают на поле.
  */
 export function resolveIncomingAttackDefense(
   incoming: IncomingAttack,
   linesCleared: number,
-  nextCombo: number
+  nextCombo: number,
+  allClear = false
 ): {
-  remaining: number;
   blocked: number;
   reflected: number;
   landed: number;
 } {
-  if (incoming.turnsLeft > 1) {
+  if (allClear) {
     return {
-      remaining: incoming.count,
-      blocked: 0,
-      reflected: 0,
+      blocked: incoming.count,
+      reflected: Math.min(3, Math.max(2, incoming.count)),
       landed: 0,
     };
   }
 
   if (linesCleared >= 2) {
     const reflected =
-      linesCleared >= 3 ? incoming.count : Math.max(1, incoming.count - 1);
+      linesCleared >= 3
+        ? Math.min(3, incoming.count)
+        : Math.max(1, Math.min(3, incoming.count - 1));
     return {
-      remaining: 0,
       blocked: incoming.count,
       reflected,
       landed: 0,
@@ -550,7 +555,6 @@ export function resolveIncomingAttackDefense(
   if (linesCleared === 1 && nextCombo >= 2) {
     const blocked = Math.min(2, incoming.count);
     return {
-      remaining: 0,
       blocked,
       reflected: 0,
       landed: Math.max(0, incoming.count - blocked),
@@ -558,9 +562,8 @@ export function resolveIncomingAttackDefense(
   }
 
   if (linesCleared === 1) {
-    const blocked = 1;
+    const blocked = Math.min(1, incoming.count);
     return {
-      remaining: 0,
       blocked,
       reflected: 0,
       landed: Math.max(0, incoming.count - blocked),
@@ -568,35 +571,47 @@ export function resolveIncomingAttackDefense(
   }
 
   return {
-    remaining: 0,
     blocked: 0,
     reflected: 0,
     landed: incoming.count,
   };
 }
 
+/**
+ * Умный спавн каменных блоков: предпочитает пустые клетки с меньшим числом занятых соседей
+ * (в пределах верхнего/среднего пула), чтобы не создавать нечестный мгновенный софтлок,
+ * но ощутимо мешать свободному пространству.
+ */
 export function injectStoneCells(
   grid: BoardGrid,
   count: number
 ): { nextGrid: BoardGrid; addedCells: CellCoord[] } {
   const nextGrid = cloneGrid(grid);
-  const emptyCells: CellCoord[] = [];
+  const addedCells: CellCoord[] = [];
 
-  for (let r = 0; r < BOARD_SIZE; r += 1) {
-    for (let c = 0; c < BOARD_SIZE; c += 1) {
-      if (nextGrid[r][c] === EMPTY_CELL) {
-        emptyCells.push({ row: r, col: c });
+  for (let step = 0; step < count; step += 1) {
+    const candidates: { row: number; col: number; weight: number }[] = [];
+
+    for (let r = 0; r < BOARD_SIZE; r += 1) {
+      for (let c = 0; c < BOARD_SIZE; c += 1) {
+        if (nextGrid[r][c] !== EMPTY_CELL) continue;
+        let neighbors = 0;
+        if (r > 0 && nextGrid[r - 1][c] !== EMPTY_CELL) neighbors += 1;
+        if (r < BOARD_SIZE - 1 && nextGrid[r + 1][c] !== EMPTY_CELL) neighbors += 1;
+        if (c > 0 && nextGrid[r][c - 1] !== EMPTY_CELL) neighbors += 1;
+        if (c < BOARD_SIZE - 1 && nextGrid[r][c + 1] !== EMPTY_CELL) neighbors += 1;
+        // Меньше занятых соседей -> выше приоритет, плюс небольшой рандом
+        const weight = (5 - neighbors) * 2 + Math.random() * 2.5;
+        candidates.push({ row: r, col: c, weight });
       }
     }
-  }
 
-  const addedCells: CellCoord[] = [];
-  const take = Math.min(count, emptyCells.length);
-  for (let i = 0; i < take; i += 1) {
-    const idx = Math.floor(Math.random() * emptyCells.length);
-    const chosen = emptyCells.splice(idx, 1)[0];
-    nextGrid[chosen.row][chosen.col] = STONE_CELL;
-    addedCells.push(chosen);
+    if (candidates.length === 0) break;
+    candidates.sort((a, b) => b.weight - a.weight);
+    const poolSize = Math.min(6, candidates.length);
+    const pick = candidates[Math.floor(Math.random() * poolSize)];
+    nextGrid[pick.row][pick.col] = STONE_CELL;
+    addedCells.push({ row: pick.row, col: pick.col });
   }
 
   return { nextGrid, addedCells };
@@ -604,7 +619,8 @@ export function injectStoneCells(
 
 export function pickAttackTargetUid(
   boards: Record<string, PlayerBoardSnapshot>,
-  selfUid: string
+  selfUid: string,
+  strategy: AttackTargetStrategy = 'leader'
 ): string | null {
   const rivals = Object.values(boards).filter(
     (b) => Boolean(b) && b.uid !== selfUid && !b.eliminated
@@ -612,10 +628,11 @@ export function pickAttackTargetUid(
   if (rivals.length === 0) return null;
   if (rivals.length === 1) return rivals[0].uid;
 
-  const sortedByScore = [...rivals].sort((a, b) => b.score - a.score);
-  if (Math.random() < 0.6) {
-    return sortedByScore[0].uid;
+  if (strategy === 'leader') {
+    const sorted = [...rivals].sort((a, b) => b.score - a.score);
+    return sorted[0].uid;
   }
+
   return rivals[Math.floor(Math.random() * rivals.length)].uid;
 }
 

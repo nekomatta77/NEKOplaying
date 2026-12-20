@@ -9,6 +9,7 @@ import {
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Clock,
+  Crosshair,
   Flag,
   Flame,
   Grid3X3,
@@ -16,6 +17,7 @@ import {
   RefreshCw,
   Shield,
   ShieldAlert,
+  Shuffle,
   Sparkles,
   Swords,
   Undo2,
@@ -64,12 +66,15 @@ import {
   playAttackIncomingSound,
   playAttackSentSound,
   playBlockClearSound,
+  playBlockHoverTick,
   playBlockInvalidSound,
   playBlockPickupSound,
   playBlockPlaceSound,
   playGameOverSound,
   playQuestCompleteSound,
+  playStoneBreakSound,
   playStoneLandedSound,
+  playThemeUnlockSound,
   playVictorySound,
   setBlockBlastMuted,
 } from './sound';
@@ -80,6 +85,7 @@ import {
   normalizeBoardSnapshot,
   publishAttackEvent,
   pushBoardSnapshot,
+  resolveIncomingAttackTransaction,
   restartBlockBlastGame,
   sendGarbageAttack,
 } from './sync';
@@ -87,11 +93,14 @@ import {
   BOARD_SIZE,
   QUEST_MAX_INTERVAL_MS,
   QUEST_MIN_INTERVAL_MS,
+  STONE_CELL,
+  type AttackTargetStrategy,
   type BlockBlastPersonalBest,
   type BlockBlastState,
   type BlockShape,
   type BoardGrid,
   type CellCoord,
+  type IncomingAttack,
   type MicroQuest,
   type PlacementPreview,
   type PlayerBoardSnapshot,
@@ -178,9 +187,16 @@ export function BlockBlastGame({
   const [allClearStyleOffset, setAllClearStyleOffset] = useState(0);
   const [localEliminated, setLocalEliminated] = useState(false);
 
+  // Стратегия цели атаки (актуально при 3+ игроках в Дуэли)
+  const [attackStrategy, setAttackStrategy] =
+    useState<AttackTargetStrategy>('leader');
+  // Мгновенное скрытие уже отработанной атаки до прихода ответа от Firebase
+  const [dismissedAttackId, setDismissedAttackId] = useState<string>('');
+
   // Анимации поля
   const [recentPlaced, setRecentPlaced] = useState<CellCoord[]>([]);
   const [recentCleared, setRecentCleared] = useState<CellCoord[]>([]);
+  const [recentStones, setRecentStones] = useState<CellCoord[]>([]);
   const [boardShakeKey, setBoardShakeKey] = useState(0);
   const [allClearFlash, setAllClearFlash] = useState(false);
 
@@ -215,6 +231,12 @@ export function BlockBlastGame({
   const popupsRef = useRef<FxPopup[]>([]);
 
   const stateRef = useRef<BlockBlastState | null>(null);
+  const normalizedBoardsRef = useRef<Record<string, PlayerBoardSnapshot>>({});
+  const incomingAttackRef = useRef<IncomingAttack | null>(null);
+  const handledAttackIdsRef = useRef<Set<string>>(new Set());
+  const attackStrategyRef = useRef<AttackTargetStrategy>(attackStrategy);
+  const prevThemeIndexRef = useRef<number>(0);
+
   const gridRef = useRef<BoardGrid>(grid);
   const trayRef = useRef<(BlockShape | null)[]>(tray);
   const scoreRef = useRef(score);
@@ -255,6 +277,12 @@ export function BlockBlastGame({
   );
 
   const myServerBoard = normalizedBoards[currentUid] ?? null;
+  const serverIncomingAttack = myServerBoard?.incomingAttack ?? null;
+  const activeIncomingAttack =
+    serverIncomingAttack && serverIncomingAttack.id !== dismissedAttackId
+      ? serverIncomingAttack
+      : null;
+
   const livingBoards = useMemo(
     () => boardsList.filter((b) => !b.eliminated),
     [boardsList]
@@ -271,6 +299,9 @@ export function BlockBlastGame({
   }, [boardsList, currentUid]);
 
   stateRef.current = gameState;
+  normalizedBoardsRef.current = normalizedBoards;
+  incomingAttackRef.current = serverIncomingAttack;
+  attackStrategyRef.current = attackStrategy;
   gridRef.current = grid;
   trayRef.current = tray;
   scoreRef.current = score;
@@ -308,6 +339,8 @@ export function BlockBlastGame({
     lastAttackEventIdRef.current = '';
     lastFinishedSavedRef.current = 0;
     finishRequestedRef.current = 0;
+    handledAttackIdsRef.current = new Set();
+    prevThemeIndexRef.current = 0;
     particlesRef.current = [];
     popupsRef.current = [];
 
@@ -330,8 +363,10 @@ export function BlockBlastGame({
     setAllClearStyleOffset(existing?.allClearStyleOffset ?? 0);
     setLocalEliminated(existing?.eliminated ?? false);
     setFinishingEarly(false);
+    setDismissedAttackId('');
     setRecentPlaced([]);
     setRecentCleared([]);
+    setRecentStones([]);
     setDrag(null);
     setHoverSnap(null);
     setSpectateUid(null);
@@ -350,14 +385,16 @@ export function BlockBlastGame({
       : 0;
   }, [gameState, normalizedBoards, currentUid]);
 
-  // Реакция на новую входящую атаку
+  // Реакция на новую входящую атаку (сонар + сброс скрытого id)
   useEffect(() => {
-    const incoming = myServerBoard?.incomingAttack;
-    if (!incoming) return;
-    if (incoming.id === lastIncomingIdRef.current) return;
-    lastIncomingIdRef.current = incoming.id;
-    playAttackIncomingSound();
-  }, [myServerBoard?.incomingAttack]);
+    if (!serverIncomingAttack) return;
+    if (serverIncomingAttack.id === lastIncomingIdRef.current) return;
+    lastIncomingIdRef.current = serverIncomingAttack.id;
+    setDismissedAttackId('');
+    if (!eliminatedRef.current) {
+      playAttackIncomingSound(serverIncomingAttack.count);
+    }
+  }, [serverIncomingAttack]);
 
   // Баннер событий Дуэли / Атаки
   useEffect(() => {
@@ -377,8 +414,11 @@ export function BlockBlastGame({
             : `${ev.fromName} атаковал ${ev.toName}`;
       tone = ev.toUid === currentUid ? 'danger' : 'info';
     } else if (ev.kind === 'reflected') {
-      text = `${ev.fromName} отразил атаку (${ev.count} камн.)`;
-      tone = 'success';
+      text =
+        ev.toUid === currentUid
+          ? `${ev.fromName} отразил атаку в тебя (+${ev.count})`
+          : `${ev.fromName} отразил атаку (${ev.count} камн.)`;
+      tone = ev.toUid === currentUid ? 'danger' : 'success';
     } else if (ev.kind === 'blocked') {
       text = `${ev.fromName} отбил атаку!`;
       tone = 'success';
@@ -401,7 +441,7 @@ export function BlockBlastGame({
     setSpectateUid(livingRivals[0].uid);
   }, [localEliminated, livingRivals, spectateUid]);
 
-  // Тик таймера раунда + планировщик микро-заданий + проверка завершения матча хостом
+  // Тик таймера раунда + планировщик микро-заданий + завершение матча хостом
   useEffect(() => {
     if (!gameState || gameState.phase !== 'playing') return;
 
@@ -412,7 +452,6 @@ export function BlockBlastGame({
       const st = stateRef.current;
       if (!st || st.phase !== 'playing') return;
 
-      // Динамические микро-задания в timer-120, timer-180 и attack
       const questEnabled =
         st.mode === 'timer-120' ||
         st.mode === 'timer-180' ||
@@ -432,8 +471,7 @@ export function BlockBlastGame({
         }
       }
 
-      // Авторитативное завершение матча хостом:
-      // матч завершается только по истечении таймера ИЛИ когда ходы закончились у ВСЕХ игроков.
+      // Матч завершается по таймеру ИЛИ когда ходы закончились у всех участников
       if (isHost && finishRequestedRef.current !== st.startedAt) {
         const allBoards = Object.values(st.boards ?? {}).filter(Boolean);
         const aliveBoards = allBoards.filter((b) => !b.eliminated);
@@ -598,21 +636,22 @@ export function BlockBlastGame({
 
       for (const cell of cells) {
         const val = prevGrid[cell.row]?.[cell.col] ?? 0;
+        const isStone = val === STONE_CELL;
         const pal = val > 0 ? BLOCK_COLORS[val] : null;
-        const color = pal?.light ?? fallbackColor;
+        const color = isStone ? '#94A3B8' : pal?.light ?? fallbackColor;
         const cx = (cell.col + 0.5) * cellW;
         const cy = (cell.row + 0.5) * cellH;
-        const count = cells.length > 16 ? 3 : 5;
+        const count = isStone ? 7 : cells.length > 16 ? 3 : 5;
 
         for (let i = 0; i < count; i += 1) {
           const ang = Math.random() * Math.PI * 2;
-          const spd = 65 + Math.random() * 145;
+          const spd = 65 + Math.random() * 155;
           particlesRef.current.push({
             x: cx,
             y: cy,
             vx: Math.cos(ang) * spd,
             vy: Math.sin(ang) * spd - 45,
-            size: 4 + Math.random() * 4.5,
+            size: isStone ? 5 + Math.random() * 4 : 4 + Math.random() * 4.5,
             color,
             life: 0.55 + Math.random() * 0.25,
             maxLife: 0.8,
@@ -655,10 +694,8 @@ export function BlockBlastGame({
       let cx = box.clientWidth / 2;
       let cy = box.clientHeight / 2;
       if (cells.length > 0) {
-        const avgCol =
-          cells.reduce((s, c) => s + c.col, 0) / cells.length;
-        const avgRow =
-          cells.reduce((s, c) => s + c.row, 0) / cells.length;
+        const avgCol = cells.reduce((s, c) => s + c.col, 0) / cells.length;
+        const avgRow = cells.reduce((s, c) => s + c.row, 0) / cells.length;
         cx = Math.max(54, Math.min(box.clientWidth - 54, (avgCol + 0.5) * cellW));
         cy = Math.max(36, Math.min(box.clientHeight - 28, (avgRow + 0.5) * cellH));
       }
@@ -678,7 +715,12 @@ export function BlockBlastGame({
 
   // Вычисление лучшей клетки под перетаскиваемой фигурой (со смещением для пальца)
   const computeSnapForPointer = useCallback(
-    (clientX: number, clientY: number, shape: BlockShape, isTouch: boolean): CellCoord | null => {
+    (
+      clientX: number,
+      clientY: number,
+      shape: BlockShape,
+      isTouch: boolean
+    ): CellCoord | null => {
       const box = boardBoxRef.current;
       if (!box) return null;
       const rect = box.getBoundingClientRect();
@@ -714,7 +756,7 @@ export function BlockBlastGame({
     []
   );
 
-  // Выполнение хода постановки фигуры
+  // Выполнение хода постановки фигуры (стабильный колбэк на refs — не рвёт drag!)
   const commitPlacement = useCallback(
     async (trayIndex: number, shape: BlockShape, snap: CellCoord) => {
       const st = stateRef.current;
@@ -740,12 +782,16 @@ export function BlockBlastGame({
       let nextAllClears = allClearsRef.current;
       let nextAttacksSent = attacksSentRef.current;
       let nextAttacksBlocked = attacksBlockedRef.current;
-      let nextIncoming = myServerBoard?.incomingAttack ?? null;
+      let addedStoneCells: CellCoord[] = [];
 
-      // Звуки, частицы, встряска и All Clear
+      // Звуки, частицы, встряска, раскол камней и All Clear
       if (result.linesCleared > 0) {
         const pal = BLOCK_COLORS[shape.colorId];
         spawnClearParticles(result.clearedCells, prevGrid, pal?.light ?? '#38BDF8');
+
+        if (result.stoneCleared > 0) {
+          playStoneBreakSound(result.stoneCleared);
+        }
 
         if (result.allClear) {
           nextAllClears += 1;
@@ -777,114 +823,120 @@ export function BlockBlastGame({
           }
         }
       } else {
-        playBlockPlaceSound();
+        playBlockPlaceSound(result.placedCells.length);
         spawnBoardPopup(result.placedCells, `+${result.moveScore}`, '#E2E8F0', 0.9);
       }
 
-      // Режим «Дуэль / Атака»: входящая защита + исходящая атака
+      // Режим «Дуэль / Атака»: атомарная защита + объединённый залп без гонок
+      let pendingAttackTask: Promise<boolean> | null = null;
+      let pendingResolveTask: Promise<unknown> | null = null;
+
       if (st.mode === 'attack') {
-        if (nextIncoming) {
+        const boards = normalizedBoardsRef.current;
+        const incoming = incomingAttackRef.current;
+        let reflectedCount = 0;
+        let reflectTargetUid: string | null = null;
+
+        if (incoming && !handledAttackIdsRef.current.has(incoming.id)) {
+          handledAttackIdsRef.current.add(incoming.id);
+          setDismissedAttackId(incoming.id);
+
           const def = resolveIncomingAttackDefense(
-            nextIncoming,
+            incoming,
             result.linesCleared,
-            result.nextCombo
+            result.nextCombo,
+            result.allClear
           );
 
-          if (def.reflected > 0) {
-            nextAttacksBlocked += 1;
-            nextAttacksSent += 1;
-            playAttackBlockedSound();
-            spawnBoardPopup(result.placedCells, 'ОТРАЖЕНО!', '#34D399', 1.15);
+          pendingResolveTask = resolveIncomingAttackTransaction(
+            room.code,
+            currentUid,
+            incoming.id,
+            incoming.count
+          );
 
-            const targetUid =
-              !normalizedBoards[nextIncoming.fromUid]?.eliminated
-                ? nextIncoming.fromUid
-                : pickAttackTargetUid(normalizedBoards, currentUid);
-            if (targetUid) {
-              const tName = normalizedBoards[targetUid]?.name ?? 'Соперник';
-              void sendGarbageAttack(
-                room.code,
-                targetUid,
-                currentUid,
-                profile.name,
-                tName,
-                def.reflected
-              );
-              void publishAttackEvent(room.code, {
-                id: `ref_${now}_${Math.floor(Math.random() * 999)}`,
-                kind: 'reflected',
-                fromUid: currentUid,
-                fromName: profile.name,
-                toUid: targetUid,
-                toName: tName,
-                count: def.reflected,
-                timestamp: now,
-              });
-            }
-            nextIncoming = null;
-          } else if (def.blocked > 0 && def.landed === 0) {
+          if (def.blocked > 0) {
             nextAttacksBlocked += 1;
-            playAttackBlockedSound();
+          }
+
+          if (def.reflected > 0) {
+            reflectedCount = def.reflected;
+            reflectTargetUid = !boards[incoming.fromUid]?.eliminated
+              ? incoming.fromUid
+              : pickAttackTargetUid(boards, currentUid, attackStrategyRef.current);
+            playAttackBlockedSound(true);
+            spawnBoardPopup(
+              result.placedCells,
+              `ОТРАЖЕНО x${def.reflected}!`,
+              '#34D399',
+              1.18
+            );
+          } else if (def.blocked > 0 && def.landed === 0) {
+            playAttackBlockedSound(false);
             spawnBoardPopup(result.placedCells, 'АТАКА ОТБИТА', '#34D399', 1.1);
             void publishAttackEvent(room.code, {
               id: `blk_${now}_${Math.floor(Math.random() * 999)}`,
               kind: 'blocked',
               fromUid: currentUid,
               fromName: profile.name,
-              toUid: nextIncoming.fromUid,
-              toName: nextIncoming.fromName,
+              toUid: incoming.fromUid,
+              toName: incoming.fromName,
               count: def.blocked,
               timestamp: now,
             });
-            nextIncoming = null;
           } else if (def.landed > 0) {
             const injected = injectStoneCells(finalGrid, def.landed);
             finalGrid = injected.nextGrid;
-            playStoneLandedSound();
+            addedStoneCells = injected.addedCells;
+            playStoneLandedSound(injected.addedCells.length);
             setBoardShakeKey((k) => k + 1);
             spawnBoardPopup(
               injected.addedCells,
-              `+${injected.addedCells.length} КАМН.`,
+              def.blocked > 0
+                ? `СМЯГЧЕНО: +${injected.addedCells.length} КАМН.`
+                : `+${injected.addedCells.length} КАМН.`,
               '#FB7185',
               1.1
             );
             void publishAttackEvent(room.code, {
               id: `lnd_${now}_${Math.floor(Math.random() * 999)}`,
               kind: 'landed',
-              fromUid: nextIncoming.fromUid,
-              fromName: nextIncoming.fromName,
+              fromUid: incoming.fromUid,
+              fromName: incoming.fromName,
               toUid: currentUid,
               toName: profile.name,
               count: injected.addedCells.length,
               timestamp: now,
             });
-            nextIncoming = null;
-          } else {
-            nextIncoming = {
-              ...nextIncoming,
-              turnsLeft: Math.max(1, nextIncoming.turnsLeft - 1),
-            };
           }
         }
 
         const outgoing = calculateOutgoingAttack(
           result.linesCleared,
-          result.nextCombo
+          result.nextCombo,
+          result.allClear
         );
-        if (outgoing > 0) {
-          const targetUid = pickAttackTargetUid(normalizedBoards, currentUid);
+        const totalOutgoing = Math.min(3, reflectedCount + outgoing);
+
+        if (totalOutgoing > 0) {
+          const targetUid =
+            reflectTargetUid ??
+            pickAttackTargetUid(boards, currentUid, attackStrategyRef.current);
           if (targetUid) {
-            nextAttacksSent += 1;
-            playAttackSentSound();
-            const targetName = normalizedBoards[targetUid]?.name ?? 'Соперник';
-            void sendGarbageAttack(
+            const targetName = boards[targetUid]?.name ?? 'Соперник';
+            const isReflectShot = reflectedCount > 0;
+            if (!isReflectShot) {
+              playAttackSentSound(totalOutgoing);
+            }
+            pendingAttackTask = sendGarbageAttack(
               room.code,
               targetUid,
               currentUid,
               profile.name,
               targetName,
-              outgoing
-            );
+              totalOutgoing,
+              isReflectShot ? 'reflected' : 'sent'
+            ).then((ev) => Boolean(ev));
           }
         }
       }
@@ -932,6 +984,13 @@ export function BlockBlastGame({
       const nextThemeIndex = getThemeIndexForScore(nextScore, result.nextCombo);
       const noMovesLeft = !hasAnyValidMove(finalGrid, finalTray);
 
+      // Звук открытия новой прогрессивной темы
+      if (nextThemeIndex > prevThemeIndexRef.current) {
+        prevThemeIndexRef.current = nextThemeIndex;
+        playThemeUnlockSound();
+      }
+
+      // Мгновенное обновление локального UI (нулевой инпут-лаг)
       setGrid(finalGrid);
       setTray(finalTray);
       setScore(nextScore);
@@ -942,18 +1001,31 @@ export function BlockBlastGame({
       setAllClears(nextAllClears);
       setStonesCleared(nextStones);
       setMovesCount(nextMoves);
-      setAttacksSent(nextAttacksSent);
       setAttacksBlocked(nextAttacksBlocked);
       setAllClearStyleOffset(nextStyleOffset);
       setRecentPlaced(result.placedCells);
       setRecentCleared(result.clearedCells);
+      setRecentStones(addedStoneCells);
 
       window.setTimeout(() => {
         setRecentPlaced([]);
         setRecentCleared([]);
-      }, 420);
+        setRecentStones([]);
+      }, 460);
 
-      const snapshotPatch: Partial<PlayerBoardSnapshot> = {
+      // Дожидаемся транзакций атаки, чтобы засчитать attacksSent строго при успешной доставке
+      if (pendingResolveTask) {
+        await pendingResolveTask;
+      }
+      if (pendingAttackTask) {
+        const delivered = await pendingAttackTask;
+        if (delivered) {
+          nextAttacksSent += 1;
+          setAttacksSent(nextAttacksSent);
+        }
+      }
+
+      const snapshotPatch: Omit<Partial<PlayerBoardSnapshot>, 'incomingAttack'> = {
         score: nextScore,
         combo: result.nextCombo,
         maxCombo: nextMaxCombo,
@@ -970,9 +1042,9 @@ export function BlockBlastGame({
         grid: finalGrid,
         lastPlacedCells: result.placedCells,
         lastClearedCells: result.clearedCells,
+        lastStoneCells: addedStoneCells,
         lastMoveScore: totalMoveScore,
         lastMoveAt: now,
-        incomingAttack: nextIncoming,
       };
 
       if (noMovesLeft) {
@@ -986,8 +1058,6 @@ export function BlockBlastGame({
     },
     [
       currentUid,
-      myServerBoard?.incomingAttack,
-      normalizedBoards,
       profile.name,
       room.code,
       spawnAllClearFireworks,
@@ -996,7 +1066,7 @@ export function BlockBlastGame({
     ]
   );
 
-  // Досрочное завершение раунда последним оставшимся игроком (по желанию)
+  // Досрочное завершение раунда последним оставшимся игроком
   const handleFinishEarly = async () => {
     const st = stateRef.current;
     if (!st || st.phase !== 'playing' || eliminatedRef.current || finishingEarly) {
@@ -1029,7 +1099,7 @@ export function BlockBlastGame({
     }
   };
 
-  // Глобальные слушатели перетаскивания фигуры
+  // Глобальные слушатели перетаскивания фигуры с магнитным микро-кликом
   useEffect(() => {
     if (!drag) return;
 
@@ -1042,6 +1112,13 @@ export function BlockBlastGame({
         cur.shape,
         cur.isTouch
       );
+      const prevSnap = hoverSnapRef.current;
+      if (
+        snap &&
+        (!prevSnap || prevSnap.row !== snap.row || prevSnap.col !== snap.col)
+      ) {
+        playBlockHoverTick();
+      }
       setDrag({ ...cur, clientX: e.clientX, clientY: e.clientY });
       setHoverSnap(snap);
     };
@@ -1110,7 +1187,6 @@ export function BlockBlastGame({
     }
   };
 
-  // Предпросмотр сгорающих линий до отпускания фигуры
   const placementPreview: PlacementPreview | null = useMemo(() => {
     if (!drag || !hoverSnap) return null;
     return previewPlacementClears(grid, drag.shape, hoverSnap.row, hoverSnap.col);
@@ -1131,6 +1207,10 @@ export function BlockBlastGame({
   const recentClearedSet = useMemo(
     () => coordsToKeySet(recentCleared),
     [recentCleared]
+  );
+  const recentStoneSet = useMemo(
+    () => coordsToKeySet(recentStones),
+    [recentStones]
   );
 
   if (!gameState) {
@@ -1155,11 +1235,14 @@ export function BlockBlastGame({
   const activeTheme = getThemeByIndex(themeIndex);
   const timeLeftMs =
     gameState.endsAt !== null ? Math.max(0, gameState.endsAt - nowTick) : null;
-  const incomingAttack = myServerBoard?.incomingAttack ?? null;
   const sortedLeaderBoards = [...boardsList].sort((a, b) => b.score - a.score);
   const isLastPlayerAlive =
     !localEliminated && boardsList.length >= 2 && livingRivals.length === 0;
   const isAheadOfAllRivals = score > topRivalScore;
+  const showTargetToggle =
+    gameState.mode === 'attack' &&
+    !localEliminated &&
+    livingRivals.length >= 2;
 
   return (
     <div
@@ -1213,6 +1296,29 @@ export function BlockBlastGame({
             )}
 
             <ThemeBadge name={activeTheme.name} accent={activeTheme.accent} />
+
+            {showTargetToggle && (
+              <button
+                type="button"
+                onClick={() =>
+                  setAttackStrategy((s) => (s === 'leader' ? 'random' : 'leader'))
+                }
+                title="Переключить цель атаки"
+                className="inline-flex items-center gap-1 rounded-full border border-rose-400/45 bg-rose-500/15 px-2.5 py-0.5 text-[10px] font-black text-rose-200 transition hover:bg-rose-500/25 cursor-pointer"
+              >
+                {attackStrategy === 'leader' ? (
+                  <>
+                    <Crosshair className="h-3 w-3 text-rose-300" />
+                    <span>Лидер</span>
+                  </>
+                ) : (
+                  <>
+                    <Shuffle className="h-3 w-3 text-amber-300" />
+                    <span>Случайный</span>
+                  </>
+                )}
+              </button>
+            )}
           </div>
         )}
 
@@ -1257,7 +1363,6 @@ export function BlockBlastGame({
         <BlockBlastResultsScreen
           gameState={gameState}
           boardsList={boardsList}
-          players={players}
           currentUid={currentUid}
           isHost={isHost}
           hostActionBusy={hostActionBusy}
@@ -1292,6 +1397,11 @@ export function BlockBlastGame({
                     {b.combo >= 2 && !b.eliminated && (
                       <span className="font-mono text-[10px] text-rose-300">
                         x{b.combo}
+                      </span>
+                    )}
+                    {b.incomingAttack && !b.eliminated && (
+                      <span className="rounded bg-rose-500/30 px-1 font-mono text-[9px] text-rose-200">
+                        +{b.incomingAttack.count}
                       </span>
                     )}
                   </div>
@@ -1404,21 +1514,21 @@ export function BlockBlastGame({
                   </div>
                 )}
 
-                {/* Индикатор входящей атаки (1 ход на отражение) */}
-                {incomingAttack && gameState.mode === 'attack' && (
+                {/* Индикатор входящей атаки (1 ход на отражение/смягчение) */}
+                {activeIncomingAttack && gameState.mode === 'attack' && (
                   <motion.div
                     initial={{ opacity: 0, scale: 0.96 }}
                     animate={{ opacity: 1, scale: 1 }}
-                    className="flex items-center justify-between gap-2 rounded-2xl border border-rose-500/60 bg-rose-950/85 px-3 py-1.5 text-xs font-black text-rose-100 shadow-lg"
+                    className="flex items-center justify-between gap-2 rounded-2xl border border-rose-500/65 bg-rose-950/90 px-3 py-1.5 text-xs font-black text-rose-100 shadow-lg"
                   >
-                    <span className="inline-flex items-center gap-1.5 truncate">
-                      <ShieldAlert className="h-4 w-4 shrink-0 text-rose-400 animate-bounce" />
+                    <span className="inline-flex min-w-0 items-center gap-1.5">
+                      <ShieldAlert className="h-4 w-4 shrink-0 animate-bounce text-rose-400" />
                       <span className="truncate">
-                        Атака от {incomingAttack.fromName}: +{incomingAttack.count} камн.
+                        {activeIncomingAttack.fromName}: +{activeIncomingAttack.count} камн.
                       </span>
                     </span>
                     <span className="shrink-0 rounded-lg bg-rose-500/30 px-2 py-0.5 font-mono text-[10px] text-rose-200">
-                      Отрази линией ({incomingAttack.turnsLeft} ход)
+                      1 лин = -1 · 2+ = отразить
                     </span>
                   </motion.div>
                 )}
@@ -1443,11 +1553,14 @@ export function BlockBlastGame({
                 className="relative aspect-square w-full max-w-[380px] shrink rounded-3xl border p-2.5 shadow-2xl transition-colors duration-700"
                 style={{
                   backgroundColor: activeTheme.boardBg,
-                  borderColor:
-                    placementPreview && placementPreview.cellsToClear.length > 0
+                  borderColor: activeIncomingAttack
+                    ? '#F43F5E'
+                    : placementPreview && placementPreview.cellsToClear.length > 0
                       ? activeTheme.accent
                       : activeTheme.gridBorder,
-                  boxShadow: `0 18px 50px ${activeTheme.glow}`,
+                  boxShadow: activeIncomingAttack
+                    ? '0 18px 50px rgba(244, 63, 94, 0.32)'
+                    : `0 18px 50px ${activeTheme.glow}`,
                 }}
               >
                 <div
@@ -1474,6 +1587,7 @@ export function BlockBlastGame({
                           isClearPreview={isClearPreview}
                           isJustPlaced={recentPlacedSet.has(key)}
                           isJustCleared={recentClearedSet.has(key)}
+                          isJustStone={recentStoneSet.has(key)}
                           emptyBg={activeTheme.cellEmpty}
                         />
                       );

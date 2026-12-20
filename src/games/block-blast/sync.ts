@@ -7,6 +7,7 @@ import {
   TIMER_120_MS,
   TIMER_180_MS,
   type AttackEvent,
+  type AttackEventKind,
   type BlockBlastMode,
   type BlockBlastState,
   type CellCoord,
@@ -50,6 +51,7 @@ export function normalizeBoardSnapshot(
     grid: normalizeGrid(raw.grid),
     lastPlacedCells: normalizeCoords(raw.lastPlacedCells),
     lastClearedCells: normalizeCoords(raw.lastClearedCells),
+    lastStoneCells: normalizeCoords(raw.lastStoneCells),
     incomingAttack: raw.incomingAttack ?? null,
     maxCombo: raw.maxCombo ?? 0,
     bestMoveScore: raw.bestMoveScore ?? 0,
@@ -116,6 +118,7 @@ export function createInitialBlockBlastState(
       grid: createEmptyGrid(),
       lastPlacedCells: [],
       lastClearedCells: [],
+      lastStoneCells: [],
       lastMoveScore: 0,
       lastMoveAt: 0,
       incomingAttack: null,
@@ -137,10 +140,14 @@ export function createInitialBlockBlastState(
   return state as unknown as Record<string, unknown>;
 }
 
+/**
+ * Обновляет доску игрока БЕЗ поля incomingAttack — чтобы обычный ход никогда
+ * не перезаписал свежую атаку, прилетевшую от соперника в ту же миллисекунду.
+ */
 export async function pushBoardSnapshot(
   roomCode: string,
   uid: string,
-  patch: Partial<PlayerBoardSnapshot>
+  patch: Omit<Partial<PlayerBoardSnapshot>, 'incomingAttack'>
 ): Promise<void> {
   await update(ref(db, `rooms/${roomCode}/gameState/boards/${uid}`), {
     ...patch,
@@ -151,7 +158,7 @@ export async function pushBoardSnapshot(
 export async function markPlayerEliminated(
   roomCode: string,
   uid: string,
-  finalPatch: Partial<PlayerBoardSnapshot>
+  finalPatch: Omit<Partial<PlayerBoardSnapshot>, 'incomingAttack'>
 ): Promise<void> {
   const now = getServerNow();
   await update(ref(db, `rooms/${roomCode}/gameState/boards/${uid}`), {
@@ -164,8 +171,44 @@ export async function markPlayerEliminated(
 }
 
 /**
- * Атомарно отправляет входящую атаку с предупреждением на 1 ход.
- * Если у цели уже есть ожидающая атака, счётчик аккуратно суммируется (не выше MAX_PENDING_GARBAGE).
+ * Атомарно закрывает ровно ту входящую атаку, которую игрок только что обработал.
+ * Если за время хода успела прилететь ещё одна атака, её остаток сохраняется.
+ */
+export async function resolveIncomingAttackTransaction(
+  roomCode: string,
+  uid: string,
+  handledAttackId: string,
+  handledCount: number
+): Promise<IncomingAttack | null> {
+  const atkRef = ref(
+    db,
+    `rooms/${roomCode}/gameState/boards/${uid}/incomingAttack`
+  );
+
+  const result = await runTransaction(
+    atkRef,
+    (current: IncomingAttack | null) => {
+      if (!current) return null;
+      if (current.id === handledAttackId) {
+        return null;
+      }
+      // Параллельно прилетела и склеилась ещё одна атака: вычитаем только обработанную часть
+      const leftover = current.count - handledCount;
+      if (leftover <= 0) return null;
+      return {
+        ...current,
+        count: leftover,
+        turnsLeft: 1,
+      };
+    }
+  );
+
+  if (!result.snapshot.exists()) return null;
+  return result.snapshot.val() as IncomingAttack | null;
+}
+
+/**
+ * Атомарно отправляет каменную атаку живому сопернику (суммируется до MAX_PENDING_GARBAGE).
  */
 export async function sendGarbageAttack(
   roomCode: string,
@@ -173,7 +216,8 @@ export async function sendGarbageAttack(
   fromUid: string,
   fromName: string,
   targetName: string,
-  count: number
+  count: number,
+  eventKind: AttackEventKind = 'sent'
 ): Promise<AttackEvent | null> {
   const safeCount = Math.max(1, Math.min(3, Math.round(count)));
   const now = getServerNow();
@@ -209,7 +253,7 @@ export async function sendGarbageAttack(
 
   const event: AttackEvent = {
     id: attackId,
-    kind: 'sent',
+    kind: eventKind,
     fromUid,
     fromName,
     toUid: targetUid,

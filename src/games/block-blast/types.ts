@@ -13,6 +13,7 @@ export const MAX_PENDING_GARBAGE = 5;
 
 export type BlockBlastMode = 'survival' | 'timer-120' | 'timer-180' | 'attack';
 export type BlockBlastPhase = 'playing' | 'finished';
+export type AttackTargetStrategy = 'leader' | 'random';
 
 /** 0 = пусто, 1..8 = цветные блоки, 9 = каменный блок-мусор */
 export type CellValue = number;
@@ -104,6 +105,7 @@ export interface PlayerBoardSnapshot {
   grid: BoardGrid;
   lastPlacedCells: CellCoord[];
   lastClearedCells: CellCoord[];
+  lastStoneCells: CellCoord[];
   lastMoveScore: number;
   lastMoveAt: number;
   incomingAttack: IncomingAttack | null;

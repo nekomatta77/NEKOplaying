@@ -17,7 +17,6 @@ import {
   Undo2,
   Zap,
 } from 'lucide-react';
-import type { RoomPlayer } from '../../types/platform';
 import { Avatar } from '../../components/Avatars';
 import { ArcadeButton } from '../../components/ui/ArcadeButton';
 import { BLOCK_COLORS, getModeLabel, getThemeByIndex } from './engine';
@@ -39,6 +38,7 @@ interface BlockCellVisualProps {
   isClearPreview?: boolean;
   isJustPlaced?: boolean;
   isJustCleared?: boolean;
+  isJustStone?: boolean;
   emptyBg: string;
   compact?: boolean;
 }
@@ -50,6 +50,7 @@ export function BlockCellVisual({
   isClearPreview = false,
   isJustPlaced = false,
   isJustCleared = false,
+  isJustStone = false,
   emptyBg,
   compact = false,
 }: BlockCellVisualProps) {
@@ -69,15 +70,27 @@ export function BlockCellVisual({
   if (isFilled && palette) {
     return (
       <motion.div
-        initial={isJustPlaced ? { scale: 0.72 } : false}
-        animate={{ scale: 1 }}
-        transition={{ type: 'spring', stiffness: 520, damping: 24 }}
+        initial={
+          isJustStone
+            ? { scale: 1.38, y: -6 }
+            : isJustPlaced
+              ? { scale: 0.72 }
+              : false
+        }
+        animate={{ scale: 1, y: 0 }}
+        transition={
+          isJustStone
+            ? { type: 'spring', stiffness: 460, damping: 18 }
+            : { type: 'spring', stiffness: 520, damping: 24 }
+        }
         className={`relative h-full w-full overflow-hidden ${radiusClass} border transition-shadow duration-150 ${
           isClearPreview
             ? 'border-white ring-2 ring-white/85 brightness-125'
-            : isStone
-              ? 'border-slate-400/50'
-              : 'border-white/25'
+            : isJustStone
+              ? 'border-rose-400 ring-2 ring-rose-500/75'
+              : isStone
+                ? 'border-slate-400/50'
+                : 'border-white/25'
         }`}
         style={{
           background: isStone
@@ -85,12 +98,14 @@ export function BlockCellVisual({
             : `linear-gradient(145deg, ${palette.light} 0%, ${palette.base} 52%, ${palette.dark} 100%)`,
           boxShadow: isClearPreview
             ? `0 0 14px ${palette.glow}, inset 0 1px 0 rgba(255,255,255,0.55)`
-            : `inset 0 1px 0 rgba(255,255,255,0.35), inset 0 -2px 0 rgba(0,0,0,0.3)`,
+            : isJustStone
+              ? '0 0 16px rgba(244, 63, 94, 0.65), inset 0 1px 0 rgba(255,255,255,0.3)'
+              : 'inset 0 1px 0 rgba(255,255,255,0.35), inset 0 -2px 0 rgba(0,0,0,0.3)',
         }}
       >
         {isStone ? (
           <div className="absolute inset-0 flex items-center justify-center">
-            <div className="h-[62%] w-[62%] rounded-sm border border-slate-300/25 bg-slate-900/35" />
+            <div className="h-[62%] w-[62%] rounded-sm border border-slate-300/30 bg-slate-900/40" />
           </div>
         ) : (
           <div className="pointer-events-none absolute inset-x-[14%] top-[10%] h-[22%] rounded-full bg-white/28" />
@@ -231,12 +246,15 @@ export function SpectatorLiveBoard({
   const clearedSet = new Set<string>(
     recentMove ? target.lastClearedCells.map((c) => `${c.row}_${c.col}`) : []
   );
+  const stoneSet = new Set<string>(
+    recentMove ? target.lastStoneCells.map((c) => `${c.row}_${c.col}`) : []
+  );
 
   return (
     <div className="flex min-h-0 w-full max-w-md flex-1 flex-col items-center justify-center gap-2.5">
       {/* Переключатель живых игроков */}
       <div className="flex w-full items-center justify-between gap-2 rounded-2xl border border-cyan-400/35 bg-[#131824]/95 px-3 py-2">
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex shrink-0 items-center gap-1.5">
           <Eye className="h-4 w-4 text-cyan-300" />
           <span className="text-xs font-black text-cyan-200">Эфир</span>
         </div>
@@ -291,12 +309,14 @@ export function SpectatorLiveBoard({
       {/* Входящая атака у наблюдаемого игрока */}
       {target.incomingAttack && (
         <div className="flex w-full items-center justify-between gap-2 rounded-xl border border-rose-500/50 bg-rose-950/75 px-3 py-1.5 text-xs font-bold text-rose-200">
-          <span className="inline-flex items-center gap-1.5">
-            <ShieldAlert className="h-3.5 w-3.5 text-rose-400" />
-            Входящая атака от {target.incomingAttack.fromName}: +{target.incomingAttack.count} камн.
+          <span className="inline-flex items-center gap-1.5 truncate">
+            <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+            <span className="truncate">
+              Входящая атака от {target.incomingAttack.fromName}: +{target.incomingAttack.count} камн.
+            </span>
           </span>
-          <span className="font-mono text-rose-300">
-            через {target.incomingAttack.turnsLeft} ход
+          <span className="shrink-0 font-mono text-rose-300">
+            {target.incomingAttack.turnsLeft} ход
           </span>
         </div>
       )}
@@ -327,6 +347,7 @@ export function SpectatorLiveBoard({
                   styleOffset={target.allClearStyleOffset}
                   isJustPlaced={placedSet.has(key)}
                   isJustCleared={clearedSet.has(key)}
+                  isJustStone={stoneSet.has(key)}
                   emptyBg={theme.cellEmpty}
                 />
               );
@@ -352,7 +373,6 @@ export function SpectatorLiveBoard({
 interface BlockBlastResultsScreenProps {
   gameState: BlockBlastState;
   boardsList: readonly PlayerBoardSnapshot[];
-  players: readonly RoomPlayer[];
   currentUid: string;
   isHost: boolean;
   hostActionBusy: boolean;
@@ -373,13 +393,7 @@ export function BlockBlastResultsScreen({
   onRestart,
   onReturnToLobby,
 }: BlockBlastResultsScreenProps) {
-  const sorted = [...boardsList].sort((a, b) => {
-    if (gameState.winReason === 'last_standing' && a.eliminated !== b.eliminated) {
-      return a.eliminated ? 1 : -1;
-    }
-    return b.score - a.score;
-  });
-
+  const sorted = [...boardsList].sort((a, b) => b.score - a.score);
   const winner =
     sorted.find((b) => b.uid === gameState.winnerUid) ?? sorted[0] ?? null;
   const myBoard = sorted.find((b) => b.uid === currentUid) ?? null;
@@ -415,9 +429,7 @@ export function BlockBlastResultsScreen({
             {getModeLabel(gameState.mode)} ·{' '}
             {gameState.winReason === 'time'
               ? 'Время раунда вышло'
-              : gameState.winReason === 'last_standing'
-                ? 'Последний выживший игрок'
-                : 'Все игроки завершили ходы'}
+              : 'Все игроки завершили ходы'}
           </p>
         </div>
 
@@ -473,14 +485,18 @@ export function BlockBlastResultsScreen({
             </div>
 
             {isDuel && (
-              <div className="mt-2 grid grid-cols-2 gap-2 text-center">
+              <div className="mt-2 grid grid-cols-3 gap-2 text-center">
                 <div className="flex items-center justify-center gap-1.5 rounded-xl bg-rose-500/15 py-1.5 text-xs font-bold text-rose-200">
-                  <Swords className="h-3.5 w-3.5" />
-                  <span>Отправлено атак: {myBoard.attacksSent}</span>
+                  <Swords className="h-3.5 w-3.5 shrink-0" />
+                  <span>Атак: {myBoard.attacksSent}</span>
                 </div>
                 <div className="flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500/15 py-1.5 text-xs font-bold text-emerald-200">
-                  <Shield className="h-3.5 w-3.5" />
-                  <span>Отбито атак: {myBoard.attacksBlocked}</span>
+                  <Shield className="h-3.5 w-3.5 shrink-0" />
+                  <span>Отбито: {myBoard.attacksBlocked}</span>
+                </div>
+                <div className="flex items-center justify-center gap-1.5 rounded-xl bg-slate-500/20 py-1.5 text-xs font-bold text-slate-200">
+                  <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                  <span>Камней: {myBoard.stonesCleared}</span>
                 </div>
               </div>
             )}
