@@ -9,6 +9,7 @@ import {
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Clock,
+  Flag,
   Flame,
   Grid3X3,
   LogOut,
@@ -157,6 +158,7 @@ export function BlockBlastGame({
   const [nowTick, setNowTick] = useState<number>(() => getServerNow());
   const [loadingSlow, setLoadingSlow] = useState(false);
   const [hostActionBusy, setHostActionBusy] = useState(false);
+  const [finishingEarly, setFinishingEarly] = useState(false);
 
   // Локальное состояние доски и статистики игрока
   const [grid, setGrid] = useState<BoardGrid>(() => createEmptyGrid());
@@ -262,6 +264,12 @@ export function BlockBlastGame({
     [livingBoards, currentUid]
   );
 
+  const topRivalScore = useMemo(() => {
+    const rivals = boardsList.filter((b) => b.uid !== currentUid);
+    if (rivals.length === 0) return 0;
+    return Math.max(...rivals.map((r) => r.score));
+  }, [boardsList, currentUid]);
+
   stateRef.current = gameState;
   gridRef.current = grid;
   trayRef.current = tray;
@@ -321,6 +329,7 @@ export function BlockBlastGame({
     setAttacksBlocked(existing?.attacksBlocked ?? 0);
     setAllClearStyleOffset(existing?.allClearStyleOffset ?? 0);
     setLocalEliminated(existing?.eliminated ?? false);
+    setFinishingEarly(false);
     setRecentPlaced([]);
     setRecentCleared([]);
     setDrag(null);
@@ -423,7 +432,8 @@ export function BlockBlastGame({
         }
       }
 
-      // Авторитативное завершение матча хостом
+      // Авторитативное завершение матча хостом:
+      // матч завершается только по истечении таймера ИЛИ когда ходы закончились у ВСЕХ игроков.
       if (isHost && finishRequestedRef.current !== st.startedAt) {
         const allBoards = Object.values(st.boards ?? {}).filter(Boolean);
         const aliveBoards = allBoards.filter((b) => !b.eliminated);
@@ -439,41 +449,14 @@ export function BlockBlastGame({
           return;
         }
 
-        if (allBoards.length === 1 && aliveBoards.length === 0) {
+        if (allBoards.length > 0 && aliveBoards.length === 0) {
           finishRequestedRef.current = st.startedAt;
           void finishBlockBlastMatch(
             room.code,
-            allBoards[0].uid,
+            topByScore?.uid ?? null,
             'all_eliminated'
           );
           return;
-        }
-
-        if (allBoards.length >= 2) {
-          if (st.mode === 'survival' || st.mode === 'attack') {
-            if (aliveBoards.length === 1) {
-              finishRequestedRef.current = st.startedAt;
-              void finishBlockBlastMatch(
-                room.code,
-                aliveBoards[0].uid,
-                'last_standing'
-              );
-            } else if (aliveBoards.length === 0) {
-              finishRequestedRef.current = st.startedAt;
-              void finishBlockBlastMatch(
-                room.code,
-                topByScore?.uid ?? null,
-                'all_eliminated'
-              );
-            }
-          } else if (aliveBoards.length === 0) {
-            finishRequestedRef.current = st.startedAt;
-            void finishBlockBlastMatch(
-              room.code,
-              topByScore?.uid ?? null,
-              'all_eliminated'
-            );
-          }
         }
       }
     }, 250);
@@ -1013,6 +996,39 @@ export function BlockBlastGame({
     ]
   );
 
+  // Досрочное завершение раунда последним оставшимся игроком (по желанию)
+  const handleFinishEarly = async () => {
+    const st = stateRef.current;
+    if (!st || st.phase !== 'playing' || eliminatedRef.current || finishingEarly) {
+      return;
+    }
+    setFinishingEarly(true);
+    try {
+      const now = getServerNow();
+      const apm = calculateApm(movesRef.current, st.startedAt, now);
+      setLocalEliminated(true);
+      setActiveQuest(null);
+      await markPlayerEliminated(room.code, currentUid, {
+        score: scoreRef.current,
+        combo: comboRef.current,
+        maxCombo: maxComboRef.current,
+        bestMoveScore: bestMoveRef.current,
+        linesCleared: linesRef.current,
+        allClears: allClearsRef.current,
+        stonesCleared: stonesRef.current,
+        movesCount: movesRef.current,
+        apm,
+        attacksSent: attacksSentRef.current,
+        attacksBlocked: attacksBlockedRef.current,
+        themeIndex: getThemeIndexForScore(scoreRef.current, comboRef.current),
+        allClearStyleOffset: styleOffsetRef.current,
+        grid: gridRef.current,
+      });
+    } finally {
+      setFinishingEarly(false);
+    }
+  };
+
   // Глобальные слушатели перетаскивания фигуры
   useEffect(() => {
     if (!drag) return;
@@ -1141,6 +1157,9 @@ export function BlockBlastGame({
     gameState.endsAt !== null ? Math.max(0, gameState.endsAt - nowTick) : null;
   const incomingAttack = myServerBoard?.incomingAttack ?? null;
   const sortedLeaderBoards = [...boardsList].sort((a, b) => b.score - a.score);
+  const isLastPlayerAlive =
+    !localEliminated && boardsList.length >= 2 && livingRivals.length === 0;
+  const isAheadOfAllRivals = score > topRivalScore;
 
   return (
     <div
@@ -1321,7 +1340,7 @@ export function BlockBlastGame({
             />
           ) : (
             <div className="flex min-h-0 w-full max-w-md flex-1 flex-col items-center justify-between gap-2">
-              {/* Счёт, комбо, рекорд и микро-задание */}
+              {/* Счёт, комбо, рекорд, цель при выбывших соперниках и микро-задание */}
               <div className="w-full shrink-0 space-y-1.5">
                 <div className="flex items-center justify-between gap-2 rounded-2xl border border-white/10 bg-[#131824]/90 px-3.5 py-2 shadow-md">
                   <div>
@@ -1354,6 +1373,36 @@ export function BlockBlastGame({
                     </div>
                   </div>
                 </div>
+
+                {/* Плашка для последнего оставшегося игрока */}
+                {isLastPlayerAlive && (
+                  <div
+                    className={`flex items-center justify-between gap-2 rounded-2xl border px-3 py-1.5 text-xs font-bold ${
+                      isAheadOfAllRivals
+                        ? 'border-emerald-400/50 bg-emerald-950/75 text-emerald-100'
+                        : 'border-amber-400/45 bg-amber-950/70 text-amber-100'
+                    }`}
+                  >
+                    <span className="truncate">
+                      {isAheadOfAllRivals
+                        ? 'Соперники выбыли — ты лидируешь'
+                        : `Соперники выбыли — цель: ${topRivalScore + 1} очк.`}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={finishingEarly}
+                      onClick={() => void handleFinishEarly()}
+                      className={`inline-flex shrink-0 items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-black transition cursor-pointer disabled:opacity-50 ${
+                        isAheadOfAllRivals
+                          ? 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
+                          : 'bg-white/12 text-white hover:bg-white/20'
+                      }`}
+                    >
+                      <Flag className="h-3 w-3" />
+                      <span>Завершить</span>
+                    </button>
+                  </div>
+                )}
 
                 {/* Индикатор входящей атаки (1 ход на отражение) */}
                 {incomingAttack && gameState.mode === 'attack' && (
