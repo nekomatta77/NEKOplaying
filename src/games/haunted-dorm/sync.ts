@@ -1,10 +1,11 @@
-import { ref, runTransaction, set, update } from 'firebase/database';
+import { get, ref, runTransaction, set, update } from 'firebase/database';
 import { db, getServerNow } from '../../lib/firebase';
 import type { AvatarId, PlayerProfile, RoomPlayer } from '../../types/platform';
 import {
-  DOOR_LEVELS,
+  BED_LEVELS,
   getBedMaxHp,
   getBuildingMaxHp,
+  getDoorMaxHp,
   getGhostEffectiveMaxHp,
   pickRandomMonsterId,
 } from './catalog';
@@ -14,20 +15,28 @@ import {
   PLAYER_SPAWN_TILES,
   tileToWorldCenter,
 } from './map';
+import { computeSurvivorModifiers } from './perks';
 import {
-  BLOOD_MOON_INTERVAL_MS,
-  GOLD_RUSH_MAX_DELAY_MS,
-  GOLD_RUSH_MIN_DELAY_MS,
+  EVENT_FIRST_MAX_MS,
+  EVENT_FIRST_MIN_MS,
   NIGHT_DURATION_SEC,
   PREP_DURATION_MS,
   tileKey,
   type BuildingType,
   type DormRoomState,
+  type GhostMatchStats,
+  type GhostState,
   type HauntedDormMode,
   type HauntedDormState,
   type HunterInputState,
+  type LootRewardType,
+  type LootboxState,
+  type PerkRarity,
   type PlacedBuilding,
+  type SpectatorRequestState,
   type SurvivorActor,
+  type SurvivorMatchStats,
+  type TilePos,
 } from './types';
 
 const BOT_POOL: readonly { name: string; avatar: AvatarId }[] = [
@@ -40,6 +49,22 @@ const BOT_POOL: readonly { name: string; avatar: AvatarId }[] = [
 ];
 
 const TARGET_SURVIVOR_COUNT = 6;
+
+/** Развилки коридоров для спавна лутбоксов (строго проходимые тайлы, не пересекаются с дверями) */
+export const LOOTBOX_SPAWN_TILES: readonly TilePos[] = [
+  { col: 8, row: 9 },
+  { col: 21, row: 9 },
+  { col: 8, row: 17 },
+  { col: 21, row: 17 },
+  { col: 8, row: 25 },
+  { col: 21, row: 25 },
+  { col: 14, row: 9 },
+  { col: 15, row: 25 },
+  { col: 3, row: 9 },
+  { col: 26, row: 9 },
+  { col: 3, row: 25 },
+  { col: 26, row: 25 },
+];
 
 interface StarterPerkDef {
   type: BuildingType;
@@ -66,7 +91,7 @@ const MEDIUM_ROOM_PERKS: readonly StarterPerkDef[] = [
 ];
 
 function randomRange(min: number, max: number): number {
-  return min + Math.floor(Math.random() * Math.max(1, max - min));
+  return min + Math.floor(Math.random() * Math.max(1, max - min + 1));
 }
 
 function resolveMode(rawMode?: string): HauntedDormMode {
@@ -76,6 +101,178 @@ function resolveMode(rawMode?: string): HauntedDormMode {
   return 'coop';
 }
 
+export function createDefaultSurvivorStats(): SurvivorMatchStats {
+  return {
+    turretDamage: 0,
+    doorDamageTaken: 0,
+    goldSpent: 0,
+    maxBedLevel: 1,
+    maxDoorLevel: 1,
+    survivedSec: 0,
+    perksCount: 0,
+    lootboxesOpened: 0,
+    supportUsed: 0,
+  };
+}
+
+export function createDefaultGhostStats(): GhostMatchStats {
+  return {
+    damageDealt: 0,
+    doorsBroken: 0,
+    buildingsDestroyed: 0,
+    playersEliminated: 0,
+    soulsCollected: 0,
+    finalLevel: 1,
+  };
+}
+
+function pickLootRarity(isJackpot: boolean): PerkRarity {
+  const roll = Math.random() * 100;
+  if (isJackpot) {
+    if (roll < 18) return 'legendary';
+    if (roll < 60) return 'epic';
+    return 'rare';
+  }
+  if (roll < 16) return 'epic';
+  if (roll < 50) return 'rare';
+  return 'common';
+}
+
+function buildLootReward(
+  rarity: PerkRarity,
+  isJackpot: boolean
+): { rewardType: LootRewardType; rewardAmount: number; rewardLabel: string } {
+  const roll = Math.random();
+
+  if (isJackpot) {
+    if (roll < 0.42) {
+      const amount =
+        rarity === 'legendary'
+          ? randomRange(160, 220)
+          : rarity === 'epic'
+            ? randomRange(120, 165)
+            : randomRange(90, 125);
+      return {
+        rewardType: 'gold',
+        rewardAmount: amount,
+        rewardLabel: `+${amount} золота`,
+      };
+    }
+    if (roll < 0.72) {
+      const amount =
+        rarity === 'legendary'
+          ? randomRange(36, 48)
+          : rarity === 'epic'
+            ? randomRange(26, 38)
+            : randomRange(20, 28);
+      return {
+        rewardType: 'energy',
+        rewardAmount: amount,
+        rewardLabel: `+${amount} энергии`,
+      };
+    }
+    return {
+      rewardType: 'perk',
+      rewardAmount: 1,
+      rewardLabel: 'Случайный перк',
+    };
+  }
+
+  if (roll < 0.36) {
+    const amount =
+      rarity === 'epic'
+        ? randomRange(72, 90)
+        : rarity === 'rare'
+          ? randomRange(52, 72)
+          : randomRange(35, 52);
+    return {
+      rewardType: 'gold',
+      rewardAmount: amount,
+      rewardLabel: `+${amount} золота`,
+    };
+  }
+  if (roll < 0.64) {
+    const amount =
+      rarity === 'epic'
+        ? randomRange(16, 20)
+        : rarity === 'rare'
+          ? randomRange(12, 16)
+          : randomRange(8, 12);
+    return {
+      rewardType: 'energy',
+      rewardAmount: amount,
+      rewardLabel: `+${amount} энергии`,
+    };
+  }
+  if (roll < 0.84) {
+    return {
+      rewardType: 'perk',
+      rewardAmount: 1,
+      rewardLabel: 'Случайный перк',
+    };
+  }
+  return {
+    rewardType: 'bed_boost',
+    rewardAmount: 1,
+    rewardLabel: '+1 ур. кровати',
+  };
+}
+
+/**
+ * Генерирует набор лутбоксов в свободных развилках коридоров.
+ * Подходит как для стартовой фазы забега, так и для события «Ночной джекпот».
+ */
+export function createLootboxes(
+  count: number,
+  isJackpot: boolean,
+  existingBoxes?: Record<string, LootboxState | null>,
+  idPrefix = 'box'
+): Record<string, LootboxState> {
+  const occupiedKeys = new Set<string>();
+  if (existingBoxes) {
+    Object.values(existingBoxes).forEach((box) => {
+      if (box && !box.opened) {
+        occupiedKeys.add(tileKey(box.col, box.row));
+      }
+    });
+  }
+
+  const freeTiles = LOOTBOX_SPAWN_TILES.filter(
+    (t) => !occupiedKeys.has(tileKey(t.col, t.row))
+  ).sort(() => Math.random() - 0.5);
+
+  const created: Record<string, LootboxState> = {};
+  const take = Math.min(count, freeTiles.length);
+  const stamp = getServerNow();
+
+  for (let i = 0; i < take; i += 1) {
+    const tile = freeTiles[i];
+    const pos = tileToWorldCenter(tile);
+    const rarity = pickLootRarity(isJackpot);
+    const reward = buildLootReward(rarity, isJackpot);
+    const id = `${idPrefix}_${stamp}_${i}_${Math.floor(Math.random() * 999)}`;
+
+    created[id] = {
+      id,
+      col: tile.col,
+      row: tile.row,
+      x: Math.round(pos.x),
+      y: Math.round(pos.y),
+      rarity,
+      rewardType: reward.rewardType,
+      rewardAmount: reward.rewardAmount,
+      isJackpot,
+      opened: false,
+      openedBy: null,
+      openedByName: null,
+      openedAt: 0,
+      rewardLabel: reward.rewardLabel,
+    };
+  }
+
+  return created;
+}
+
 export function isHauntedDormState(value: unknown): value is HauntedDormState {
   if (!value || typeof value !== 'object') return false;
   const c = value as Partial<HauntedDormState>;
@@ -83,10 +280,12 @@ export function isHauntedDormState(value: unknown): value is HauntedDormState {
     typeof c.phase === 'string' &&
     typeof c.prepEndsAt === 'number' &&
     typeof c.endsAt === 'number' &&
+    typeof c.perkWavesIssued === 'number' &&
     Boolean(c.dormRooms) &&
     Boolean(c.survivors) &&
     Boolean(c.ghost) &&
-    typeof c.ghost?.monsterId === 'string'
+    typeof c.ghost?.monsterId === 'string' &&
+    Boolean(c.ghost?.stats)
   );
 }
 
@@ -99,9 +298,8 @@ export function createInitialHauntedDormState(
   const prepEndsAt = now + PREP_DURATION_MS;
   const startedAt = prepEndsAt;
   const endsAt = startedAt + NIGHT_DURATION_SEC * 1000;
-  const nextBloodMoonAt = startedAt + BLOOD_MOON_INTERVAL_MS;
-  const nextGoldRushAt =
-    startedAt + randomRange(GOLD_RUSH_MIN_DELAY_MS, GOLD_RUSH_MAX_DELAY_MS);
+  const nextEventAt =
+    startedAt + randomRange(EVENT_FIRST_MIN_MS, EVENT_FIRST_MAX_MS);
 
   let hunterUid: string | null = null;
   if (mode === 'hunter' && players.length >= 2) {
@@ -115,6 +313,7 @@ export function createInitialHauntedDormState(
   let medAssigned = 0;
 
   const initialBedHp = getBedMaxHp(1);
+  const initialDoorHp = getDoorMaxHp(1);
   const dormRooms: Record<string, DormRoomState> = {};
 
   for (const def of DORM_ROOMS) {
@@ -162,8 +361,8 @@ export function createInitialHauntedDormState(
       bedHp: initialBedHp,
       bedMaxHp: initialBedHp,
       doorLevel: 1,
-      doorHp: DOOR_LEVELS[0].value,
-      doorMaxHp: DOOR_LEVELS[0].value,
+      doorHp: initialDoorHp,
+      doorMaxHp: initialDoorHp,
       gold: 30,
       energy: 0,
       lastRepairAt: 0,
@@ -174,6 +373,10 @@ export function createInitialHauntedDormState(
       empUntil: 0,
       frostSlowUntil: 0,
       repairBlockedUntil: 0,
+      overchargeUntil: 0,
+      lastOverchargeAt: 0,
+      lastFlashAt: 0,
+      flashRequestedAt: 0,
       lastCloverAt: startedAt,
       starterPerkLabel,
       survivedSec: 0,
@@ -183,6 +386,7 @@ export function createInitialHauntedDormState(
 
   const humanSurvivors = players.filter((p) => p.uid !== hunterUid);
   const survivors: Record<string, SurvivorActor> = {};
+  const survivorStats: Record<string, SurvivorMatchStats> = {};
 
   humanSurvivors.forEach((p, idx) => {
     const spawn = tileToWorldCenter(
@@ -202,8 +406,15 @@ export function createInitialHauntedDormState(
       state: 'running',
       roomIndex: null,
       targetRoomIndex: null,
+      bonusBedLevels: 0,
+      perkIds: [],
+      pendingPerkChoices: null,
+      pendingPerkWave: 0,
+      pendingPerkDeadlineAt: 0,
+      lastSpectatorActionAt: 0,
       updatedAt: now,
     };
+    survivorStats[p.uid] = createDefaultSurvivorStats();
   });
 
   const roomIndices = DORM_ROOMS.map((r) => r.index).sort(
@@ -231,9 +442,18 @@ export function createInitialHauntedDormState(
       state: 'running',
       roomIndex: null,
       targetRoomIndex: roomIndices[i % roomIndices.length],
+      bonusBedLevels: 0,
+      perkIds: [],
+      pendingPerkChoices: null,
+      pendingPerkWave: 0,
+      pendingPerkDeadlineAt: 0,
+      lastSpectatorActionAt: 0,
       updatedAt: now,
     };
+    survivorStats[uid] = createDefaultSurvivorStats();
   }
+
+  const startLootboxes = createLootboxes(randomRange(3, 4), false, undefined, 'start');
 
   const ghostSpawn = tileToWorldCenter(GHOST_SPAWN_TILE);
   const monsterId = pickRandomMonsterId();
@@ -246,10 +466,13 @@ export function createInitialHauntedDormState(
     prepEndsAt,
     startedAt,
     endsAt,
-    bloodMoonUntil: 0,
-    nextBloodMoonAt,
-    goldRushUntil: 0,
-    nextGoldRushAt,
+    perkWavesIssued: 0,
+    activeEvent: null,
+    nextEventAt,
+    lastEventId: null,
+    lootboxes: startLootboxes,
+    survivorStats,
+    lastSpectatorRequest: null,
     winner: null,
     winReason: null,
     survivors,
@@ -271,6 +494,10 @@ export function createInitialHauntedDormState(
       hpUpgrades: 0,
       speedUpgrades: 0,
       cdUpgrades: 0,
+      perkIds: [],
+      pendingPerkChoices: null,
+      pendingPerkWave: 0,
+      pendingPerkDeadlineAt: 0,
       aiState: 'waiting',
       targetRoomIndex: null,
       targetRunnerUid: null,
@@ -282,6 +509,9 @@ export function createInitialHauntedDormState(
       slowUntil: 0,
       slowFactor: 0,
       stunUntil: 0,
+      burnUntil: 0,
+      burnDps: 0,
+      revealedUntil: 0,
       lastAttackAt: 0,
       lastAttackX: ghostSpawn.x,
       lastAttackY: ghostSpawn.y,
@@ -291,7 +521,10 @@ export function createInitialHauntedDormState(
       lastDashAt: 0,
       lastSpecialFxAt: 0,
       lastSpecialFxType: null,
+      lastFlashProcessedAt: 0,
+      lastFlashFxAt: 0,
       lastUpgradeProcessedAt: 0,
+      stats: createDefaultGhostStats(),
     },
     hunterInput: {
       selectedMonsterId: monsterId,
@@ -340,25 +573,51 @@ export async function claimBedAndSleep(
   profile: PlayerProfile,
   roomIndex: number
 ): Promise<boolean> {
-  const roomRef = ref(db, `rooms/${roomCode}/gameState/dormRooms/${roomIndex}`);
+  const actorSnap = await get(
+    ref(db, `rooms/${roomCode}/gameState/survivors/${uid}`)
+  );
+  const actorData = actorSnap.exists()
+    ? (actorSnap.val() as SurvivorActor)
+    : null;
+  const bonusBeds = actorData?.bonusBedLevels ?? 0;
+  const mods = computeSurvivorModifiers(actorData?.perkIds);
 
-  const result = await runTransaction(roomRef, (current: DormRoomState | null) => {
-    if (!current) return current;
-    if (current.ownerUid && current.ownerUid !== uid) {
-      return;
+  const roomRef = ref(db, `rooms/${roomCode}/gameState/dormRooms/${roomIndex}`);
+  let appliedBedLevel = 1;
+
+  const result = await runTransaction(
+    roomRef,
+    (current: DormRoomState | null) => {
+      if (!current) return current;
+      if (current.ownerUid && current.ownerUid !== uid) {
+        return;
+      }
+      const nextBedLevel = Math.min(
+        BED_LEVELS.length,
+        Math.max(current.bedLevel, 1 + bonusBeds)
+      );
+      appliedBedLevel = nextBedLevel;
+      const bedMaxHp = getBedMaxHp(nextBedLevel, mods);
+      const doorMaxHp = getDoorMaxHp(current.doorLevel, mods);
+
+      return {
+        ...current,
+        ownerUid: uid,
+        ownerName: profile.name,
+        ownerAvatar: profile.avatar,
+        isBot: false,
+        locked: true,
+        doorBroken: false,
+        doorBrokenAt: 0,
+        alive: true,
+        bedLevel: nextBedLevel,
+        bedMaxHp,
+        bedHp: bedMaxHp,
+        doorMaxHp,
+        doorHp: doorMaxHp,
+      };
     }
-    return {
-      ...current,
-      ownerUid: uid,
-      ownerName: profile.name,
-      ownerAvatar: profile.avatar,
-      isBot: false,
-      locked: true,
-      doorBroken: false,
-      doorBrokenAt: 0,
-      alive: true,
-    };
-  });
+  );
 
   if (!result.committed) {
     return false;
@@ -367,18 +626,129 @@ export async function claimBedAndSleep(
   const def = DORM_ROOMS[roomIndex];
   const bedPos = tileToWorldCenter(def.bedTile);
 
-  await update(ref(db, `rooms/${roomCode}/gameState/survivors/${uid}`), {
-    state: 'sleeping',
-    roomIndex,
-    moving: false,
-    vx: 0,
-    vy: 0,
-    x: Math.round(bedPos.x),
-    y: Math.round(bedPos.y),
-    updatedAt: getServerNow(),
+  await update(ref(db, `rooms/${roomCode}/gameState`), {
+    [`survivors/${uid}/state`]: 'sleeping',
+    [`survivors/${uid}/roomIndex`]: roomIndex,
+    [`survivors/${uid}/moving`]: false,
+    [`survivors/${uid}/vx`]: 0,
+    [`survivors/${uid}/vy`]: 0,
+    [`survivors/${uid}/x`]: Math.round(bedPos.x),
+    [`survivors/${uid}/y`]: Math.round(bedPos.y),
+    [`survivors/${uid}/bonusBedLevels`]: 0,
+    [`survivors/${uid}/updatedAt`]: getServerNow(),
+    [`survivorStats/${uid}/maxBedLevel`]: appliedBedLevel,
   });
 
   return true;
+}
+
+/**
+ * Атомарный подбор лутбокса в коридоре: гарантирует, что ящик откроет только один игрок/бот.
+ */
+export async function claimLootboxTransaction(
+  roomCode: string,
+  boxId: string,
+  uid: string,
+  name: string
+): Promise<LootboxState | null> {
+  const boxRef = ref(db, `rooms/${roomCode}/gameState/lootboxes/${boxId}`);
+  const now = getServerNow();
+
+  const result = await runTransaction(
+    boxRef,
+    (current: LootboxState | null) => {
+      if (!current || current.opened) return;
+      return {
+        ...current,
+        opened: true,
+        openedBy: uid,
+        openedByName: name,
+        openedAt: now,
+      };
+    }
+  );
+
+  if (!result.committed || !result.snapshot.exists()) {
+    return null;
+  }
+  return result.snapshot.val() as LootboxState;
+}
+
+export async function chooseSurvivorPerk(
+  roomCode: string,
+  uid: string,
+  perkId: string
+): Promise<string[] | null> {
+  const actorRef = ref(db, `rooms/${roomCode}/gameState/survivors/${uid}`);
+  let nextPerkIds: string[] | null = null;
+
+  const result = await runTransaction(
+    actorRef,
+    (current: SurvivorActor | null) => {
+      if (!current) return current;
+      const owned = Array.isArray(current.perkIds) ? [...current.perkIds] : [];
+      if (!owned.includes(perkId)) {
+        owned.push(perkId);
+      }
+      nextPerkIds = owned;
+      return {
+        ...current,
+        perkIds: owned,
+        pendingPerkChoices: null,
+        pendingPerkDeadlineAt: 0,
+      };
+    }
+  );
+
+  if (!result.committed || !nextPerkIds) {
+    return null;
+  }
+
+  const count = (nextPerkIds as string[]).length;
+  await update(ref(db, `rooms/${roomCode}/gameState/survivorStats/${uid}`), {
+    perksCount: count,
+  });
+
+  return nextPerkIds;
+}
+
+export async function chooseHunterPerk(
+  roomCode: string,
+  perkId: string
+): Promise<string[] | null> {
+  const ghostRef = ref(db, `rooms/${roomCode}/gameState/ghost`);
+  let nextPerkIds: string[] | null = null;
+
+  const result = await runTransaction(
+    ghostRef,
+    (current: GhostState | null) => {
+      if (!current) return current;
+      const owned = Array.isArray(current.perkIds) ? [...current.perkIds] : [];
+      if (!owned.includes(perkId)) {
+        owned.push(perkId);
+      }
+      nextPerkIds = owned;
+      return {
+        ...current,
+        perkIds: owned,
+        pendingPerkChoices: null,
+        pendingPerkDeadlineAt: 0,
+      };
+    }
+  );
+
+  if (!result.committed) return null;
+  return nextPerkIds;
+}
+
+export async function pushSpectatorRequest(
+  roomCode: string,
+  request: SpectatorRequestState
+): Promise<void> {
+  await set(
+    ref(db, `rooms/${roomCode}/gameState/lastSpectatorRequest`),
+    request
+  );
 }
 
 export async function updateDormRoomFields(

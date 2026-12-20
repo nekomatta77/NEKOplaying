@@ -1,6 +1,9 @@
 import type {
   BuildingCategory,
   BuildingType,
+  ComputedHunterModifiers,
+  ComputedSurvivorModifiers,
+  DormEventId,
   DormRoomState,
   GhostState,
   HauntedDormMode,
@@ -131,7 +134,6 @@ export interface BuildingMeta {
   levels: readonly LevelStat[];
 }
 
-/** 16 этапов прокачки Кровати (плавный рост дохода и постепенные требования по двери) */
 export const BED_LEVELS: readonly LevelStat[] = [
   { level: 1, name: 'Раскладушка', goldCost: 0, energyCost: 0, value: 2 },
   { level: 2, name: 'Простая койка', goldCost: 18, energyCost: 0, value: 3 },
@@ -151,7 +153,6 @@ export const BED_LEVELS: readonly LevelStat[] = [
   { level: 16, name: 'Неоновый трон', goldCost: 16500, energyCost: 360, value: 1750, reqDoorLevel: 14 },
 ];
 
-/** 16 этапов прокачки Двери */
 export const DOOR_LEVELS: readonly LevelStat[] = [
   { level: 1, name: 'Фанерная', goldCost: 0, energyCost: 0, value: 180 },
   { level: 2, name: 'Деревянная', goldCost: 14, energyCost: 0, value: 310 },
@@ -171,7 +172,6 @@ export const DOOR_LEVELS: readonly LevelStat[] = [
   { level: 16, name: 'Омега-барьер', goldCost: 21000, energyCost: 540, value: 145000 },
 ];
 
-/** 16 этапов прокачки Турели */
 export const TURRET_LEVELS: readonly TurretLevelStat[] = [
   { level: 1, name: 'Мини-пушка', goldCost: 10, energyCost: 0, value: 12, range: 228, fireIntervalMs: 980 },
   { level: 2, name: 'Пушка II', goldCost: 18, energyCost: 0, value: 20, range: 236, fireIntervalMs: 950 },
@@ -191,7 +191,6 @@ export const TURRET_LEVELS: readonly TurretLevelStat[] = [
   { level: 16, name: 'Омега-пушка', goldCost: 27500, energyCost: 660, value: 16500, range: 440, fireIntervalMs: 465 },
 ];
 
-/** 10 этапов Игровой приставки (энергия/с) */
 export const CONSOLE_LEVELS: readonly LevelStat[] = [
   { level: 1, name: 'Приставка', goldCost: 150, energyCost: 0, value: 1 },
   { level: 2, name: 'Консоль Pro', goldCost: 280, energyCost: 0, value: 2 },
@@ -205,7 +204,6 @@ export const CONSOLE_LEVELS: readonly LevelStat[] = [
   { level: 10, name: 'Термояд-ядро', goldCost: 19000, energyCost: 0, value: 90 },
 ];
 
-/** 8 этапов Шахты (золото/с за энергию) */
 export const MINE_LEVELS: readonly LevelStat[] = [
   { level: 1, name: 'Угольная шахта', goldCost: 0, energyCost: 6, value: 8 },
   { level: 2, name: 'Медная шахта', goldCost: 0, energyCost: 14, value: 18 },
@@ -217,7 +215,6 @@ export const MINE_LEVELS: readonly LevelStat[] = [
   { level: 8, name: 'Неоновая жила', goldCost: 0, energyCost: 520, value: 760 },
 ];
 
-/** 8 этапов Ремонтного стола (% HP/с) */
 export const REPAIR_LEVELS: readonly LevelStat[] = [
   { level: 1, name: 'Верстак', goldCost: 55, energyCost: 0, value: 1.8 },
   { level: 2, name: 'Рем-стол', goldCost: 120, energyCost: 0, value: 2.8 },
@@ -229,7 +226,6 @@ export const REPAIR_LEVELS: readonly LevelStat[] = [
   { level: 8, name: 'Квантовый док', goldCost: 6400, energyCost: 240, value: 14.0 },
 ];
 
-/** 10 этапов Баррикады */
 export const BARRICADE_LEVELS: readonly LevelStat[] = [
   { level: 1, name: 'Тумба', goldCost: 20, energyCost: 0, value: 240 },
   { level: 2, name: 'Шкаф-баррикада', goldCost: 45, energyCost: 0, value: 460 },
@@ -243,7 +239,6 @@ export const BARRICADE_LEVELS: readonly LevelStat[] = [
   { level: 10, name: 'Монолит', goldCost: 8200, energyCost: 270, value: 65000 },
 ];
 
-/** 5 этапов спецтехники */
 export const ATM_LEVELS: readonly LevelStat[] = [
   { level: 1, name: 'Терминал', goldCost: 100, energyCost: 10, value: 9 },
   { level: 2, name: 'Банкомат', goldCost: 240, energyCost: 24, value: 20 },
@@ -309,7 +304,6 @@ export const CLOVER_LEVELS: readonly LevelStat[] = [
   { level: 4, name: 'Талисман фортуны', goldCost: 1500, energyCost: 140, value: 3.5 },
 ];
 
-/** 6 этапов Тесла-вышки */
 export const TESLA_LEVELS: readonly TurretLevelStat[] = [
   { level: 1, name: 'Тесла-катушка', goldCost: 210, energyCost: 22, value: 135, range: 300, fireIntervalMs: 1400 },
   { level: 2, name: 'Тесла-вышка', goldCost: 480, energyCost: 48, value: 280, range: 320, fireIntervalMs: 1300 },
@@ -320,141 +314,21 @@ export const TESLA_LEVELS: readonly TurretLevelStat[] = [
 ];
 
 export const BUILDING_CATALOG: readonly BuildingMeta[] = [
-  {
-    type: 'turret',
-    category: 'basic',
-    title: 'Турель',
-    shortDesc: 'Стреляет по Охотнику',
-    maxPerRoom: 19,
-    baseHp: 125,
-    levels: TURRET_LEVELS,
-  },
-  {
-    type: 'barricade',
-    category: 'basic',
-    title: 'Баррикада',
-    shortDesc: 'Стена внутри комнаты',
-    maxPerRoom: 8,
-    baseHp: 240,
-    levels: BARRICADE_LEVELS,
-  },
-  {
-    type: 'console',
-    category: 'basic',
-    title: 'Приставка',
-    shortDesc: 'Даёт энергию/с',
-    maxPerRoom: 6,
-    baseHp: 115,
-    levels: CONSOLE_LEVELS,
-  },
-  {
-    type: 'repair',
-    category: 'basic',
-    title: 'Рем-стол',
-    shortDesc: 'Чинит дверь и кровать',
-    maxPerRoom: 4,
-    baseHp: 140,
-    levels: REPAIR_LEVELS,
-  },
-  {
-    type: 'mine',
-    category: 'basic',
-    title: 'Шахта',
-    shortDesc: 'Добывает золото за энергию',
-    maxPerRoom: 4,
-    baseHp: 150,
-    levels: MINE_LEVELS,
-  },
-  {
-    type: 'tesla',
-    category: 'special',
-    title: 'Тесла',
-    shortDesc: 'Молния + мини-стан',
-    maxPerRoom: 2,
-    baseHp: 230,
-    levels: TESLA_LEVELS,
-  },
-  {
-    type: 'clover',
-    category: 'special',
-    title: 'Клевер',
-    shortDesc: 'Случайный бонус раз в 10с',
-    maxPerRoom: 1,
-    baseHp: 165,
-    levels: CLOVER_LEVELS,
-  },
-  {
-    type: 'charm',
-    category: 'special',
-    title: 'Оберег',
-    shortDesc: 'Отбросит при проломе двери',
-    maxPerRoom: 1,
-    baseHp: 230,
-    levels: CHARM_LEVELS,
-  },
-  {
-    type: 'atm',
-    category: 'special',
-    title: 'Банкомат',
-    shortDesc: 'Бонус золота за выстрелы',
-    maxPerRoom: 1,
-    baseHp: 175,
-    levels: ATM_LEVELS,
-  },
-  {
-    type: 'thorns',
-    category: 'special',
-    title: 'Разрядник',
-    shortDesc: 'Бьёт Охотника током',
-    maxPerRoom: 1,
-    baseHp: 205,
-    levels: THORNS_LEVELS,
-  },
-  {
-    type: 'fridge',
-    category: 'special',
-    title: 'Холодильник',
-    shortDesc: 'Замедляет Охотника',
-    maxPerRoom: 1,
-    baseHp: 195,
-    levels: FRIDGE_LEVELS,
-  },
-  {
-    type: 'shield',
-    category: 'special',
-    title: 'Энергощит',
-    shortDesc: 'Неуязвимость при <30% HP',
-    maxPerRoom: 1,
-    baseHp: 235,
-    levels: SHIELD_LEVELS,
-  },
-  {
-    type: 'trap',
-    category: 'special',
-    title: 'Капкан',
-    shortDesc: 'Обездвиживает Охотника',
-    maxPerRoom: 1,
-    baseHp: 185,
-    levels: TRAP_LEVELS,
-  },
-  {
-    type: 'amplifier',
-    category: 'special',
-    title: 'Усилитель',
-    shortDesc: 'Повышает урон турелей',
-    maxPerRoom: 1,
-    baseHp: 215,
-    levels: AMPLIFIER_LEVELS,
-  },
-  {
-    type: 'overclock',
-    category: 'special',
-    title: 'Ускоритель',
-    shortDesc: 'Ускоряет стрельбу турелей',
-    maxPerRoom: 1,
-    baseHp: 215,
-    levels: OVERCLOCK_LEVELS,
-  },
+  { type: 'turret', category: 'basic', title: 'Турель', shortDesc: 'Стреляет по Охотнику', maxPerRoom: 19, baseHp: 125, levels: TURRET_LEVELS },
+  { type: 'barricade', category: 'basic', title: 'Баррикада', shortDesc: 'Стена внутри комнаты', maxPerRoom: 8, baseHp: 240, levels: BARRICADE_LEVELS },
+  { type: 'console', category: 'basic', title: 'Приставка', shortDesc: 'Даёт энергию/с', maxPerRoom: 6, baseHp: 115, levels: CONSOLE_LEVELS },
+  { type: 'repair', category: 'basic', title: 'Рем-стол', shortDesc: 'Чинит дверь и кровать', maxPerRoom: 4, baseHp: 140, levels: REPAIR_LEVELS },
+  { type: 'mine', category: 'basic', title: 'Шахта', shortDesc: 'Добывает золото за энергию', maxPerRoom: 4, baseHp: 150, levels: MINE_LEVELS },
+  { type: 'tesla', category: 'special', title: 'Тесла', shortDesc: 'Молния и мини-стан', maxPerRoom: 2, baseHp: 230, levels: TESLA_LEVELS },
+  { type: 'clover', category: 'special', title: 'Клевер', shortDesc: 'Случайный бонус раз в 10с', maxPerRoom: 1, baseHp: 165, levels: CLOVER_LEVELS },
+  { type: 'charm', category: 'special', title: 'Оберег', shortDesc: 'Отбросит при проломе двери', maxPerRoom: 1, baseHp: 230, levels: CHARM_LEVELS },
+  { type: 'atm', category: 'special', title: 'Банкомат', shortDesc: 'Бонус золота за выстрелы', maxPerRoom: 1, baseHp: 175, levels: ATM_LEVELS },
+  { type: 'thorns', category: 'special', title: 'Разрядник', shortDesc: 'Бьёт Охотника током', maxPerRoom: 1, baseHp: 205, levels: THORNS_LEVELS },
+  { type: 'fridge', category: 'special', title: 'Холодильник', shortDesc: 'Замедляет Охотника', maxPerRoom: 1, baseHp: 195, levels: FRIDGE_LEVELS },
+  { type: 'shield', category: 'special', title: 'Энергощит', shortDesc: 'Неуязвимость при <30% HP', maxPerRoom: 1, baseHp: 235, levels: SHIELD_LEVELS },
+  { type: 'trap', category: 'special', title: 'Капкан', shortDesc: 'Обездвиживает Охотника', maxPerRoom: 1, baseHp: 185, levels: TRAP_LEVELS },
+  { type: 'amplifier', category: 'special', title: 'Усилитель', shortDesc: 'Повышает урон турелей', maxPerRoom: 1, baseHp: 215, levels: AMPLIFIER_LEVELS },
+  { type: 'overclock', category: 'special', title: 'Ускоритель', shortDesc: 'Ускоряет стрельбу турелей', maxPerRoom: 1, baseHp: 215, levels: OVERCLOCK_LEVELS },
 ];
 
 const CATALOG_MAP: Record<BuildingType, BuildingMeta> = BUILDING_CATALOG.reduce(
@@ -469,13 +343,38 @@ export function getBuildingMeta(type: BuildingType): BuildingMeta {
   return CATALOG_MAP[type];
 }
 
-export function getBuildingMaxHp(type: BuildingType, level: number): number {
+export function getEffectiveCost(
+  baseGold: number,
+  baseEnergy: number,
+  activeEvent: DormEventId | null,
+  costDiscount: number
+): { goldCost: number; energyCost: number } {
+  const crisisMult = activeEvent === 'energy_crisis' ? 0.75 : 1;
+  const perkMult = Math.max(0.45, 1 - costDiscount);
+  const mult = crisisMult * perkMult;
+  return {
+    goldCost: baseGold > 0 ? Math.max(1, Math.round(baseGold * mult)) : 0,
+    energyCost: baseEnergy > 0 ? Math.max(1, Math.round(baseEnergy * mult)) : 0,
+  };
+}
+
+export function getBuildingMaxHp(
+  type: BuildingType,
+  level: number,
+  mods?: ComputedSurvivorModifiers
+): number {
+  let base: number;
   if (type === 'barricade') {
     const idx = Math.max(0, Math.min(BARRICADE_LEVELS.length - 1, level - 1));
-    return BARRICADE_LEVELS[idx].value;
+    base = BARRICADE_LEVELS[idx].value;
+  } else {
+    const meta = getBuildingMeta(type);
+    base = Math.round(meta.baseHp * Math.pow(1.46, Math.max(0, level - 1)));
   }
-  const meta = getBuildingMeta(type);
-  return Math.round(meta.baseHp * Math.pow(1.46, Math.max(0, level - 1)));
+  if (!mods) return base;
+  const mult =
+    mods.buildingHpMult * (type === 'barricade' ? mods.barricadeHpMult : 1);
+  return Math.round(base * mult);
 }
 
 const BED_HP_TABLE = [
@@ -483,9 +382,20 @@ const BED_HP_TABLE = [
   39500, 57000, 82000, 118000,
 ] as const;
 
-export function getBedMaxHp(bedLevel: number): number {
+export function getBedMaxHp(
+  bedLevel: number,
+  mods?: ComputedSurvivorModifiers
+): number {
   const idx = Math.max(0, Math.min(BED_HP_TABLE.length - 1, bedLevel - 1));
-  return BED_HP_TABLE[idx];
+  return Math.round(BED_HP_TABLE[idx] * (mods?.bedHpMult ?? 1));
+}
+
+export function getDoorMaxHp(
+  doorLevel: number,
+  mods?: ComputedSurvivorModifiers
+): number {
+  const idx = Math.max(0, Math.min(DOOR_LEVELS.length - 1, doorLevel - 1));
+  return Math.round(DOOR_LEVELS[idx].value * (mods?.doorHpMult ?? 1));
 }
 
 export interface GhostLevelStat {
@@ -495,7 +405,6 @@ export interface GhostLevelStat {
   xpToNext: number;
 }
 
-/** 18 плавных этапов прокачки Охотника (от мягкого старта до мощного лейта) */
 export const GHOST_LEVELS: readonly GhostLevelStat[] = [
   { level: 1, maxHp: 290, damage: 10, xpToNext: 115 },
   { level: 2, maxHp: 440, damage: 15, xpToNext: 155 },
@@ -537,32 +446,43 @@ export function getGhostBaseStat(
 export function getGhostEffectiveDamage(
   ghost: GhostState,
   mode: HauntedDormMode,
-  isBloodMoon: boolean
+  activeEvent: DormEventId | null,
+  hunterMods?: ComputedHunterModifiers,
+  nowMs = 0
 ): number {
-  const base = getGhostBaseStat(ghost.level, mode).damage;
+  const base = getGhostBaseStat(ghost.level, mode).damage + (hunterMods?.flatDmg ?? 0);
   const arch = getMonsterArchetype(ghost.monsterId);
   const upgMult = 1 + (ghost.dmgUpgrades ?? 0) * 0.12;
-  const moonMult = isBloodMoon ? 1.2 : 1;
-  return Math.round(base * arch.dmgMult * upgMult * moonMult);
+  const moonMult = activeEvent === 'blood_moon' ? 1.2 : 1;
+  const perkMult = hunterMods?.dmgMult ?? 1;
+  const rageBonus = nowMs > 0 && nowMs < ghost.rageUntil ? 1 + (hunterMods?.rageDmgBonus ?? 0) : 1;
+  const lowHpRatio = 1 - Math.max(0, Math.min(1, ghost.hp / Math.max(1, ghost.maxHp)));
+  const lowHpMult = 1 + lowHpRatio * (hunterMods?.lowHpDmgBonus ?? 0);
+  return Math.round(base * arch.dmgMult * upgMult * moonMult * perkMult * rageBonus * lowHpMult);
 }
 
 export function getGhostEffectiveMaxHp(
   level: number,
   hpUpgrades: number,
   mode: HauntedDormMode,
-  monsterId: MonsterId
+  monsterId: MonsterId,
+  hunterMods?: ComputedHunterModifiers
 ): number {
-  const base = getGhostBaseStat(level, mode).maxHp;
+  const base = getGhostBaseStat(level, mode).maxHp + (hunterMods?.flatHp ?? 0);
   const arch = getMonsterArchetype(monsterId);
-  return Math.round(base * arch.hpMult * (1 + (hpUpgrades ?? 0) * 0.14));
+  return Math.round(
+    base * arch.hpMult * (1 + (hpUpgrades ?? 0) * 0.14) * (hunterMods?.maxHpMult ?? 1)
+  );
 }
 
 export function getGhostEffectiveCooldownMs(
   baseMs: number,
-  ghost: GhostState
+  ghost: GhostState,
+  hunterMods?: ComputedHunterModifiers
 ): number {
-  const reduction = Math.min(0.48, (ghost.cdUpgrades ?? 0) * 0.06);
-  return Math.max(4000, Math.round(baseMs * (1 - reduction)));
+  const upgReduction = Math.min(0.48, (ghost.cdUpgrades ?? 0) * 0.06);
+  const perkMult = hunterMods?.skillCdMult ?? 1;
+  return Math.max(3500, Math.round(baseMs * (1 - upgReduction) * perkMult));
 }
 
 export interface HunterUpgradeInfo {
@@ -575,38 +495,10 @@ export interface HunterUpgradeInfo {
 }
 
 export const HUNTER_UPGRADES: readonly HunterUpgradeInfo[] = [
-  {
-    stat: 'dmg',
-    title: 'Когти',
-    maxLevel: 14,
-    baseCost: 22,
-    costStep: 18,
-    bonusLabel: '+12% урон',
-  },
-  {
-    stat: 'hp',
-    title: 'Панцирь',
-    maxLevel: 14,
-    baseCost: 22,
-    costStep: 18,
-    bonusLabel: '+14% HP и хил',
-  },
-  {
-    stat: 'speed',
-    title: 'Крылья',
-    maxLevel: 10,
-    baseCost: 26,
-    costStep: 22,
-    bonusLabel: '+6% бег/атака',
-  },
-  {
-    stat: 'cd',
-    title: 'Тьма',
-    maxLevel: 8,
-    baseCost: 28,
-    costStep: 24,
-    bonusLabel: '-6% откат',
-  },
+  { stat: 'dmg', title: 'Когти', maxLevel: 14, baseCost: 22, costStep: 18, bonusLabel: '+12% урон' },
+  { stat: 'hp', title: 'Панцирь', maxLevel: 14, baseCost: 22, costStep: 18, bonusLabel: '+14% HP и хил' },
+  { stat: 'speed', title: 'Крылья', maxLevel: 10, baseCost: 26, costStep: 22, bonusLabel: '+6% бег/атака' },
+  { stat: 'cd', title: 'Тьма', maxLevel: 8, baseCost: 28, costStep: 24, bonusLabel: '-6% откат' },
 ];
 
 export function getHunterUpgradeLevel(
@@ -630,8 +522,8 @@ export function getHunterUpgradeCost(
 
 export function getRoomGoldPerSec(
   room: DormRoomState,
-  isBloodMoon = false,
-  isGoldRush = false
+  activeEvent: DormEventId | null,
+  mods?: ComputedSurvivorModifiers
 ): number {
   const bed =
     BED_LEVELS[Math.max(0, Math.min(BED_LEVELS.length - 1, room.bedLevel - 1))];
@@ -642,19 +534,23 @@ export function getRoomGoldPerSec(
     if (b && b.type === 'mine' && b.hp > 0) {
       const m =
         MINE_LEVELS[Math.max(0, Math.min(MINE_LEVELS.length - 1, b.level - 1))];
-      total += m.value;
+      total += m.value * (mods?.mineGoldMult ?? 1);
     }
   });
 
-  let mult = 1;
-  if (isBloodMoon) mult += 0.3;
-  if (isGoldRush) mult += 0.5;
-  return Math.round(total * mult);
+  total += mods?.flatGoldPerSec ?? 0;
+  total *= mods?.goldMult ?? 1;
+
+  let eventMult = 1;
+  if (activeEvent === 'blood_moon') eventMult += 0.3;
+  if (activeEvent === 'gold_rush') eventMult += 0.5;
+  return Math.round(total * eventMult);
 }
 
 export function getRoomEnergyPerSec(
   room: DormRoomState,
-  isGoldRush = false
+  activeEvent: DormEventId | null,
+  mods?: ComputedSurvivorModifiers
 ): number {
   let total = 0;
   const tiles = room.tiles ?? {};
@@ -664,10 +560,16 @@ export function getRoomEnergyPerSec(
         CONSOLE_LEVELS[
           Math.max(0, Math.min(CONSOLE_LEVELS.length - 1, b.level - 1))
         ];
-      total += c.value;
+      total += c.value * (mods?.consoleEnergyMult ?? 1);
     }
   });
-  return isGoldRush ? Math.round(total * 1.5 * 10) / 10 : total;
+
+  total += mods?.flatEnergyPerSec ?? 0;
+  total *= mods?.energyMult ?? 1;
+
+  if (activeEvent === 'magnetic_storm') total *= 2;
+  else if (activeEvent === 'gold_rush') total *= 1.5;
+  return Math.round(total * 10) / 10;
 }
 
 export function countBuildingInRoom(
@@ -682,7 +584,11 @@ export function countBuildingInRoom(
   return count;
 }
 
-export function getRoomTurretDamageMult(room: DormRoomState): number {
+export function getRoomTurretDamageMult(
+  room: DormRoomState,
+  isTesla = false,
+  mods?: ComputedSurvivorModifiers
+): number {
   let best = 0;
   const tiles = room.tiles ?? {};
   Object.values(tiles).forEach((b) => {
@@ -694,12 +600,27 @@ export function getRoomTurretDamageMult(room: DormRoomState): number {
       best = Math.max(best, st.value);
     }
   });
-  return 1 + best / 100;
+  const base = (1 + best / 100) * (mods?.turretDmgMult ?? 1);
+  return isTesla ? base * (mods?.teslaDmgMult ?? 1) : base;
+}
+
+export function getRoomTurretRange(
+  baseRange: number,
+  isTesla: boolean,
+  activeEvent: DormEventId | null,
+  mods?: ComputedSurvivorModifiers
+): number {
+  const perkPct = isTesla
+    ? (mods?.turretRangePct ?? 0) + (mods?.teslaRangePct ?? 0)
+    : mods?.turretRangePct ?? 0;
+  const stormMult = isTesla && activeEvent === 'magnetic_storm' ? 1.25 : 1;
+  return Math.round(baseRange * (1 + perkPct) * stormMult);
 }
 
 export function getRoomTurretFireRateMult(
   room: DormRoomState,
-  nowMs = 0
+  nowMs = 0,
+  mods?: ComputedSurvivorModifiers
 ): number {
   let best = 0;
   const tiles = room.tiles ?? {};
@@ -712,7 +633,12 @@ export function getRoomTurretFireRateMult(
       best = Math.max(best, st.value);
     }
   });
-  let mult = 1 + best / 100;
+  let mult = (1 + best / 100) * (mods?.turretRateMult ?? 1);
+  // Активная способность выжившего «Перегрузка»: +45% скорострельности на 5 сек
+  if (nowMs > 0 && nowMs < (room.overchargeUntil ?? 0)) {
+    mult *= 1.45;
+  }
+  // Замедление от Ледяной волны Лича
   if (nowMs > 0 && nowMs < (room.frostSlowUntil ?? 0)) {
     mult *= 0.45;
   }

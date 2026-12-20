@@ -1,34 +1,81 @@
-import { ref, set, update } from 'firebase/database';
+import { ref, runTransaction, set, update } from 'firebase/database';
 import { db, getServerNow } from '../../lib/firebase';
 import type { RoomPlayer } from '../../types/platform';
-import { createEmptyBoard, encodeBoard } from './engine';
+import { createEmptyGrid, normalizeGrid } from './engine';
 import {
-  COUNTDOWN_MS,
+  MAX_PENDING_GARBAGE,
+  TIMER_120_MS,
+  TIMER_180_MS,
+  type AttackEvent,
   type BlockBlastMode,
   type BlockBlastState,
+  type CellCoord,
+  type IncomingAttack,
   type PlayerBoardSnapshot,
 } from './types';
 
-function resolveMode(rawMode?: string): BlockBlastMode {
-  if (rawMode === 'timer-120' || rawMode === 'survival' || rawMode === 'timer-180') {
+export function resolveBlockBlastMode(rawMode?: string): BlockBlastMode {
+  if (
+    rawMode === 'survival' ||
+    rawMode === 'timer-120' ||
+    rawMode === 'timer-180' ||
+    rawMode === 'attack'
+  ) {
     return rawMode;
   }
-  return 'timer-180';
+  return 'survival';
 }
 
-function getDurationForMode(mode: BlockBlastMode): number | null {
-  if (mode === 'survival') return null;
-  if (mode === 'timer-120') return 120;
-  return 180;
+function normalizeCoords(raw: unknown): CellCoord[] {
+  if (!raw || typeof raw !== 'object') return [];
+  const items = Array.isArray(raw)
+    ? raw
+    : Object.values(raw as Record<string, unknown>);
+  const out: CellCoord[] = [];
+  for (const item of items) {
+    if (!item || typeof item !== 'object') continue;
+    const c = item as Partial<CellCoord>;
+    if (typeof c.row === 'number' && typeof c.col === 'number') {
+      out.push({ row: c.row, col: c.col });
+    }
+  }
+  return out;
+}
+
+export function normalizeBoardSnapshot(
+  raw: PlayerBoardSnapshot
+): PlayerBoardSnapshot {
+  return {
+    ...raw,
+    grid: normalizeGrid(raw.grid),
+    lastPlacedCells: normalizeCoords(raw.lastPlacedCells),
+    lastClearedCells: normalizeCoords(raw.lastClearedCells),
+    incomingAttack: raw.incomingAttack ?? null,
+    maxCombo: raw.maxCombo ?? 0,
+    bestMoveScore: raw.bestMoveScore ?? 0,
+    linesCleared: raw.linesCleared ?? 0,
+    allClears: raw.allClears ?? 0,
+    stonesCleared: raw.stonesCleared ?? 0,
+    movesCount: raw.movesCount ?? 0,
+    apm: raw.apm ?? 0,
+    attacksSent: raw.attacksSent ?? 0,
+    attacksBlocked: raw.attacksBlocked ?? 0,
+    themeIndex: raw.themeIndex ?? 0,
+    allClearStyleOffset: raw.allClearStyleOffset ?? 0,
+    eliminatedAt: raw.eliminatedAt ?? 0,
+    lastMoveScore: raw.lastMoveScore ?? 0,
+    lastMoveAt: raw.lastMoveAt ?? 0,
+  };
 }
 
 export function isBlockBlastState(value: unknown): value is BlockBlastState {
   if (!value || typeof value !== 'object') return false;
-  const candidate = value as Partial<BlockBlastState>;
+  const c = value as Partial<BlockBlastState>;
   return (
-    typeof candidate.phase === 'string' &&
-    typeof candidate.seed === 'number' &&
-    typeof candidate.startedAt === 'number'
+    typeof c.mode === 'string' &&
+    typeof c.phase === 'string' &&
+    typeof c.startedAt === 'number' &&
+    Boolean(c.boards)
   );
 }
 
@@ -36,67 +83,169 @@ export function createInitialBlockBlastState(
   players: RoomPlayer[],
   rawMode?: string
 ): Record<string, unknown> {
-  const mode = resolveMode(rawMode);
-  const durationSec = getDurationForMode(mode);
+  const mode = resolveBlockBlastMode(rawMode);
   const now = getServerNow();
-  const countdownEndsAt = now + COUNTDOWN_MS;
-  const startedAt = countdownEndsAt;
-  const endsAt = durationSec !== null ? startedAt + durationSec * 1000 : null;
-  const seed = Math.floor(Math.random() * 2_000_000_000) + 1;
-  const emptyCompact = encodeBoard(createEmptyBoard());
+  const endsAt =
+    mode === 'timer-120'
+      ? now + TIMER_120_MS
+      : mode === 'timer-180'
+        ? now + TIMER_180_MS
+        : null;
 
-  const playersMap: Record<string, PlayerBoardSnapshot> = {};
-  players.forEach((player) => {
-    playersMap[player.uid] = {
+  const boards: Record<string, PlayerBoardSnapshot> = {};
+  for (const player of players) {
+    boards[player.uid] = {
       uid: player.uid,
+      name: player.name,
+      avatar: player.avatar,
       score: 0,
-      linesCleared: 0,
       combo: 0,
       maxCombo: 0,
-      comboFuse: 0,
-      trayIndex: 0,
-      usedSlots: '000',
-      status: 'playing',
-      boardCompact: emptyCompact,
-      activeStyleId: null,
-      allClearCount: 0,
+      bestMoveScore: 0,
+      linesCleared: 0,
+      allClears: 0,
+      stonesCleared: 0,
+      movesCount: 0,
+      apm: 0,
+      attacksSent: 0,
+      attacksBlocked: 0,
+      themeIndex: 0,
+      allClearStyleOffset: 0,
+      eliminated: false,
+      eliminatedAt: 0,
+      grid: createEmptyGrid(),
+      lastPlacedCells: [],
+      lastClearedCells: [],
+      lastMoveScore: 0,
+      lastMoveAt: 0,
+      incomingAttack: null,
       updatedAt: now,
     };
-  });
+  }
 
   const state: BlockBlastState = {
-    phase: 'countdown',
     mode,
-    seed,
-    countdownEndsAt,
-    startedAt,
+    phase: 'playing',
+    startedAt: now,
     endsAt,
-    durationSec,
-    players: playersMap,
+    winnerUid: null,
+    winReason: null,
+    boards,
+    lastAttackEvent: null,
   };
 
   return state as unknown as Record<string, unknown>;
 }
 
-export async function syncPlayerSnapshot(
+export async function pushBoardSnapshot(
   roomCode: string,
   uid: string,
-  snapshot: PlayerBoardSnapshot
+  patch: Partial<PlayerBoardSnapshot>
 ): Promise<void> {
-  await set(ref(db, `rooms/${roomCode}/gameState/players/${uid}`), snapshot);
+  await update(ref(db, `rooms/${roomCode}/gameState/boards/${uid}`), {
+    ...patch,
+    updatedAt: getServerNow(),
+  });
 }
 
-export async function finishBlockBlastGame(roomCode: string): Promise<void> {
+export async function markPlayerEliminated(
+  roomCode: string,
+  uid: string,
+  finalPatch: Partial<PlayerBoardSnapshot>
+): Promise<void> {
+  const now = getServerNow();
+  await update(ref(db, `rooms/${roomCode}/gameState/boards/${uid}`), {
+    ...finalPatch,
+    eliminated: true,
+    eliminatedAt: now,
+    incomingAttack: null,
+    updatedAt: now,
+  });
+}
+
+/**
+ * Атомарно отправляет входящую атаку с предупреждением на 1 ход.
+ * Если у цели уже есть ожидающая атака, счётчик аккуратно суммируется (не выше MAX_PENDING_GARBAGE).
+ */
+export async function sendGarbageAttack(
+  roomCode: string,
+  targetUid: string,
+  fromUid: string,
+  fromName: string,
+  targetName: string,
+  count: number
+): Promise<AttackEvent | null> {
+  const safeCount = Math.max(1, Math.min(3, Math.round(count)));
+  const now = getServerNow();
+  const boardRef = ref(db, `rooms/${roomCode}/gameState/boards/${targetUid}`);
+  const attackId = `atk_${now}_${Math.floor(Math.random() * 999)}`;
+
+  const result = await runTransaction(
+    boardRef,
+    (current: PlayerBoardSnapshot | null) => {
+      if (!current || current.eliminated) return;
+      const prev = current.incomingAttack;
+      const mergedCount = Math.min(
+        MAX_PENDING_GARBAGE,
+        (prev?.count ?? 0) + safeCount
+      );
+      const nextIncoming: IncomingAttack = {
+        id: attackId,
+        fromUid,
+        fromName,
+        count: mergedCount,
+        turnsLeft: 1,
+        createdAt: now,
+      };
+      return {
+        ...current,
+        incomingAttack: nextIncoming,
+        updatedAt: now,
+      };
+    }
+  );
+
+  if (!result.committed) return null;
+
+  const event: AttackEvent = {
+    id: attackId,
+    kind: 'sent',
+    fromUid,
+    fromName,
+    toUid: targetUid,
+    toName: targetName,
+    count: safeCount,
+    timestamp: now,
+  };
+
+  await publishAttackEvent(roomCode, event);
+  return event;
+}
+
+export async function publishAttackEvent(
+  roomCode: string,
+  event: AttackEvent
+): Promise<void> {
+  await set(ref(db, `rooms/${roomCode}/gameState/lastAttackEvent`), event);
+}
+
+export async function finishBlockBlastMatch(
+  roomCode: string,
+  winnerUid: string | null,
+  winReason: 'time' | 'last_standing' | 'all_eliminated'
+): Promise<void> {
   await update(ref(db, `rooms/${roomCode}/gameState`), {
     phase: 'finished',
+    winnerUid,
+    winReason,
   });
 }
 
 export async function restartBlockBlastGame(
   roomCode: string,
   players: RoomPlayer[],
-  mode?: BlockBlastMode
+  mode: BlockBlastMode
 ): Promise<void> {
-  const nextState = createInitialBlockBlastState(players, mode);
-  await set(ref(db, `rooms/${roomCode}/gameState`), nextState);
+  const next = createInitialBlockBlastState(players, mode);
+  await set(ref(db, `rooms/${roomCode}/gameState`), next);
 }

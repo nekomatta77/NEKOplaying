@@ -25,6 +25,309 @@ export type BuildingType =
 export type BuildingCategory = 'basic' | 'special';
 export type HunterUpgradeStat = 'dmg' | 'hp' | 'speed' | 'cd';
 
+export type PerkRarity = 'common' | 'rare' | 'epic' | 'legendary';
+export type PerkSide = 'survivor' | 'hunter';
+
+export type SurvivorPerkCategory =
+  | 'economy'
+  | 'door'
+  | 'turret'
+  | 'crit_elem'
+  | 'special'
+  | 'repair';
+
+export type HunterPerkCategory =
+  | 'damage'
+  | 'sustain'
+  | 'mobility'
+  | 'skills'
+  | 'anti_turret'
+  | 'siege';
+
+export type PerkCategory = SurvivorPerkCategory | HunterPerkCategory;
+
+export type PerkIconId =
+  | 'coins'
+  | 'shield'
+  | 'crosshair'
+  | 'zap'
+  | 'flame'
+  | 'heart'
+  | 'wind'
+  | 'clock'
+  | 'skull'
+  | 'wrench'
+  | 'sparkles'
+  | 'target'
+  | 'clover'
+  | 'snowflake'
+  | 'swords'
+  | 'ghost'
+  | 'eye'
+  | 'battery'
+  | 'bomb'
+  | 'crown'
+  | 'hammer'
+  | 'activity'
+  | 'moon'
+  | 'star';
+
+export interface SurvivorPerkModifiers {
+  goldMult?: number;
+  energyMult?: number;
+  costDiscount?: number;
+  doorHpMult?: number;
+  doorArmor?: number;
+  bedHpMult?: number;
+  buildingHpMult?: number;
+  turretDmgMult?: number;
+  turretRateMult?: number;
+  turretRangePct?: number;
+  teslaDmgMult?: number;
+  teslaRangePct?: number;
+  teslaStunBonusMs?: number;
+  critChance?: number;
+  critDmgBonus?: number;
+  frostChance?: number;
+  burnDpsPct?: number;
+  chainLightningChance?: number;
+  repairMult?: number;
+  doorRegenPct?: number;
+  bedRegenPct?: number;
+  overchargeCdMult?: number;
+  overchargeDurBonusMs?: number;
+  flashCdMult?: number;
+  flashStunBonusMs?: number;
+  thornsReflectMult?: number;
+  shieldDurBonusMs?: number;
+  trapDurBonusMs?: number;
+  charmStunBonusMs?: number;
+  atmGoldMult?: number;
+  cloverSpeedMult?: number;
+  cloverValueMult?: number;
+  mineGoldMult?: number;
+  consoleEnergyMult?: number;
+  barricadeHpMult?: number;
+  sellRefundBonus?: number;
+  flatGoldPerSec?: number;
+  flatEnergyPerSec?: number;
+  executeLowHpPct?: number;
+  antiBossDmgMult?: number;
+}
+
+export interface HunterPerkModifiers {
+  dmgMult?: number;
+  armorPenPct?: number;
+  doorDmgMult?: number;
+  buildingDmgMult?: number;
+  barricadeDmgMult?: number;
+  bedDmgMult?: number;
+  maxHpMult?: number;
+  armorPct?: number;
+  lifestealPct?: number;
+  hpRegenPct?: number;
+  altarHealMult?: number;
+  killHealPct?: number;
+  breakHealPct?: number;
+  moveSpeedMult?: number;
+  attackSpeedMult?: number;
+  slowResistPct?: number;
+  stunResistPct?: number;
+  skillCdMult?: number;
+  rageDurBonusMs?: number;
+  rageDmgBonus?: number;
+  dashDurBonusMs?: number;
+  specialRadiusMult?: number;
+  specialPowerMult?: number;
+  turretDodgeChance?: number;
+  turretDmgTakenMult?: number;
+  teslaResistPct?: number;
+  thornsResistPct?: number;
+  shieldBypassChance?: number;
+  repairBlockSecBonus?: number;
+  soulsMult?: number;
+  xpMult?: number;
+  runnerHuntSpeedBonus?: number;
+  flatSoulsPerSec?: number;
+  flatDmg?: number;
+  flatHp?: number;
+  lowHpDmgBonus?: number;
+}
+
+export interface ComputedSurvivorModifiers {
+  goldMult: number;
+  energyMult: number;
+  costDiscount: number;
+  doorHpMult: number;
+  doorArmor: number;
+  bedHpMult: number;
+  buildingHpMult: number;
+  turretDmgMult: number;
+  turretRateMult: number;
+  turretRangePct: number;
+  teslaDmgMult: number;
+  teslaRangePct: number;
+  teslaStunBonusMs: number;
+  critChance: number;
+  critDmgBonus: number;
+  frostChance: number;
+  burnDpsPct: number;
+  chainLightningChance: number;
+  repairMult: number;
+  doorRegenPct: number;
+  bedRegenPct: number;
+  overchargeCdMult: number;
+  overchargeDurBonusMs: number;
+  flashCdMult: number;
+  flashStunBonusMs: number;
+  thornsReflectMult: number;
+  shieldDurBonusMs: number;
+  trapDurBonusMs: number;
+  charmStunBonusMs: number;
+  atmGoldMult: number;
+  cloverSpeedMult: number;
+  cloverValueMult: number;
+  mineGoldMult: number;
+  consoleEnergyMult: number;
+  barricadeHpMult: number;
+  sellRefundBonus: number;
+  flatGoldPerSec: number;
+  flatEnergyPerSec: number;
+  executeLowHpPct: number;
+  antiBossDmgMult: number;
+}
+
+export interface ComputedHunterModifiers {
+  dmgMult: number;
+  armorPenPct: number;
+  doorDmgMult: number;
+  buildingDmgMult: number;
+  barricadeDmgMult: number;
+  bedDmgMult: number;
+  maxHpMult: number;
+  armorPct: number;
+  lifestealPct: number;
+  hpRegenPct: number;
+  altarHealMult: number;
+  killHealPct: number;
+  breakHealPct: number;
+  moveSpeedMult: number;
+  attackSpeedMult: number;
+  slowResistPct: number;
+  stunResistPct: number;
+  skillCdMult: number;
+  rageDurBonusMs: number;
+  rageDmgBonus: number;
+  dashDurBonusMs: number;
+  specialRadiusMult: number;
+  specialPowerMult: number;
+  turretDodgeChance: number;
+  turretDmgTakenMult: number;
+  teslaResistPct: number;
+  thornsResistPct: number;
+  shieldBypassChance: number;
+  repairBlockSecBonus: number;
+  soulsMult: number;
+  xpMult: number;
+  runnerHuntSpeedBonus: number;
+  flatSoulsPerSec: number;
+  flatDmg: number;
+  flatHp: number;
+  lowHpDmgBonus: number;
+}
+
+export interface ComputedPerkModifiers {
+  survivor: ComputedSurvivorModifiers;
+  hunter: ComputedHunterModifiers;
+}
+
+export interface SurvivorPerkDef {
+  id: string;
+  side: 'survivor';
+  title: string;
+  desc: string;
+  rarity: PerkRarity;
+  category: SurvivorPerkCategory;
+  icon: PerkIconId;
+  mods: SurvivorPerkModifiers;
+}
+
+export interface HunterPerkDef {
+  id: string;
+  side: 'hunter';
+  title: string;
+  desc: string;
+  rarity: PerkRarity;
+  category: HunterPerkCategory;
+  icon: PerkIconId;
+  mods: HunterPerkModifiers;
+}
+
+export type DormPerkDef = SurvivorPerkDef | HunterPerkDef;
+
+export type DormEventId =
+  | 'blood_moon'
+  | 'gold_rush'
+  | 'blackout'
+  | 'magnetic_storm'
+  | 'anomaly_fog'
+  | 'hunter_frenzy'
+  | 'energy_crisis'
+  | 'regen_surge'
+  | 'thunderstorm'
+  | 'night_jackpot';
+
+export interface ActiveEventState {
+  id: DormEventId;
+  startedAt: number;
+  endsAt: number;
+  lastStrikeAt?: number;
+  strikeX?: number;
+  strikeY?: number;
+}
+
+export type LootRewardType = 'gold' | 'energy' | 'perk' | 'bed_boost';
+
+export interface LootboxState {
+  id: string;
+  col: number;
+  row: number;
+  x: number;
+  y: number;
+  rarity: PerkRarity;
+  rewardType: LootRewardType;
+  rewardAmount: number;
+  isJackpot?: boolean;
+  opened: boolean;
+  openedBy?: string | null;
+  openedByName?: string | null;
+  openedAt?: number;
+  rewardLabel?: string | null;
+}
+
+export type SpectatorActionType = 'support_door' | 'reveal_hunter';
+
+export interface SurvivorMatchStats {
+  turretDamage: number;
+  doorDamageTaken: number;
+  goldSpent: number;
+  maxBedLevel: number;
+  maxDoorLevel: number;
+  survivedSec: number;
+  perksCount: number;
+  lootboxesOpened: number;
+  supportUsed: number;
+}
+
+export interface GhostMatchStats {
+  damageDealt: number;
+  doorsBroken: number;
+  buildingsDestroyed: number;
+  playersEliminated: number;
+  soulsCollected: number;
+  finalLevel: number;
+}
+
 export interface TilePos {
   col: number;
   row: number;
@@ -90,6 +393,12 @@ export interface DormRoomState {
   empUntil: number;
   frostSlowUntil: number;
   repairBlockedUntil: number;
+  /** Активная способность выжившего «Перегрузка» (+45% скорострельности на 5 сек) */
+  overchargeUntil: number;
+  lastOverchargeAt: number;
+  /** Активная способность выжившего «Вспышка» (отброс + оглушение 2 сек) */
+  lastFlashAt: number;
+  flashRequestedAt: number;
   lastCloverAt: number;
   starterPerkLabel?: string | null;
   survivedSec: number;
@@ -110,6 +419,12 @@ export interface SurvivorActor {
   state: 'running' | 'sleeping' | 'dead';
   roomIndex: number | null;
   targetRoomIndex: number | null;
+  bonusBedLevels: number;
+  perkIds?: string[];
+  pendingPerkChoices?: string[] | null;
+  pendingPerkWave?: number;
+  pendingPerkDeadlineAt?: number;
+  lastSpectatorActionAt?: number;
   updatedAt: number;
 }
 
@@ -140,6 +455,10 @@ export interface GhostState {
   hpUpgrades: number;
   speedUpgrades: number;
   cdUpgrades: number;
+  perkIds?: string[];
+  pendingPerkChoices?: string[] | null;
+  pendingPerkWave?: number;
+  pendingPerkDeadlineAt?: number;
   aiState: GhostAiState;
   targetRoomIndex: number | null;
   targetRunnerUid: string | null;
@@ -151,6 +470,9 @@ export interface GhostState {
   slowUntil: number;
   slowFactor: number;
   stunUntil: number;
+  burnUntil: number;
+  burnDps: number;
+  revealedUntil: number;
   lastAttackAt: number;
   lastAttackX: number;
   lastAttackY: number;
@@ -160,7 +482,10 @@ export interface GhostState {
   lastDashAt: number;
   lastSpecialFxAt: number;
   lastSpecialFxType: MonsterId | null;
+  lastFlashProcessedAt: number;
+  lastFlashFxAt: number;
   lastUpgradeProcessedAt: number;
+  stats: GhostMatchStats;
 }
 
 export interface HunterInputState {
@@ -179,6 +504,13 @@ export interface HunterInputState {
   updatedAt: number;
 }
 
+export interface SpectatorRequestState {
+  uid: string;
+  action: SpectatorActionType;
+  targetRoomIndex: number | null;
+  requestedAt: number;
+}
+
 export interface HauntedDormState {
   phase: HauntedDormPhase;
   mode: HauntedDormMode;
@@ -186,10 +518,13 @@ export interface HauntedDormState {
   prepEndsAt: number;
   startedAt: number;
   endsAt: number;
-  bloodMoonUntil: number;
-  nextBloodMoonAt: number;
-  goldRushUntil: number;
-  nextGoldRushAt: number;
+  perkWavesIssued: number;
+  activeEvent: ActiveEventState | null;
+  nextEventAt: number;
+  lastEventId: DormEventId | null;
+  lootboxes?: Record<string, LootboxState | null>;
+  survivorStats?: Record<string, SurvivorMatchStats>;
+  lastSpectatorRequest?: SpectatorRequestState | null;
   winner: 'survivors' | 'hunter' | null;
   winReason: 'dawn' | 'monster_slain' | 'all_eliminated' | null;
   survivors: Record<string, SurvivorActor>;
@@ -208,17 +543,29 @@ export const PREP_DURATION_MS = 25_000;
 export const NIGHT_DURATION_SEC = 300;
 export const REPAIR_COOLDOWN_MS = 11_000;
 
-export const BLOOD_MOON_INTERVAL_MS = 75_000;
-export const BLOOD_MOON_DURATION_MS = 18_000;
+export const PERK_WAVE_OFFSETS_MS: readonly number[] = [
+  75_000, // 1:15
+  150_000, // 2:30
+  225_000, // 3:45
+];
+export const PERK_PICK_TIMEOUT_MS = 12_000;
 
-export const GOLD_RUSH_MIN_DELAY_MS = 35_000;
-export const GOLD_RUSH_MAX_DELAY_MS = 70_000;
-export const GOLD_RUSH_RETRY_MIN_MS = 25_000;
-export const GOLD_RUSH_RETRY_MAX_MS = 45_000;
-export const GOLD_RUSH_COOLDOWN_MIN_MS = 55_000;
-export const GOLD_RUSH_COOLDOWN_MAX_MS = 95_000;
-export const GOLD_RUSH_DURATION_MS = 15_000;
-export const GOLD_RUSH_CHANCE = 0.38;
+export const OVERCHARGE_COST_ENERGY = 12;
+export const OVERCHARGE_COOLDOWN_MS = 20_000;
+export const OVERCHARGE_DURATION_MS = 5_000;
+
+export const FLASH_COST_ENERGY = 18;
+export const FLASH_COOLDOWN_MS = 26_000;
+export const FLASH_STUN_MS = 2_000;
+export const FLASH_KNOCKBACK_PX = Math.round(TILE_SIZE * 1.5);
+
+export const SPECTATOR_ACTION_COOLDOWN_MS = 20_000;
+export const SPECTATOR_REVEAL_DURATION_MS = 4_000;
+
+export const EVENT_FIRST_MIN_MS = 32_000;
+export const EVENT_FIRST_MAX_MS = 52_000;
+export const EVENT_GAP_MIN_MS = 28_000;
+export const EVENT_GAP_MAX_MS = 46_000;
 
 export const GHOST_RAGE_COOLDOWN_MS = 18_000;
 export const GHOST_RAGE_DURATION_MS = 6_000;
